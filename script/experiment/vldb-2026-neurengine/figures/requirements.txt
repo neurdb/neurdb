@@ -1,0 +1,5 @@
+# Only needed to redraw the figures. Tested with Python 3.11; these versions give
+# the same page sizes as the figures in the paper.
+matplotlib==3.10.8
+pillow==12.1.1
+pypdf==6.10.2
