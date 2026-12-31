@@ -6,8 +6,8 @@ DB connection.
 
 The committed fixture is test/avito/w_task_1.csv. To regenerate / use other
 horizons, dump fresh tables (from the repo root) and point the test at them:
-    bash test/avito/workloads/dump_tasks.sh      # writes test/avito/workloads/dump/w_task_*.csv
-    NEURDB_TASK_CSV=test/avito/workloads/dump/w_task_3.csv python aiengine/runtime/tests/test_tabular_pipeline.py
+    bash script/experiment/vldb-2026-neurengine/neurengine/dump_tasks.sh      # writes script/experiment/vldb-2026-neurengine/neurengine/dump/w_task_*.csv
+    NEURDB_TASK_CSV=script/experiment/vldb-2026-neurengine/neurengine/dump/w_task_3.csv python aiengine/runtime/tests/test_tabular_pipeline.py
 
 Run (use an env that has tabpfn, e.g. the adacontext tabpfn conda env):
     python aiengine/runtime/tests/test_tabular_pipeline.py
@@ -147,7 +147,7 @@ def _load():
             _skip(
                 f"no fixture at {csv} and NEURDB_HOST not set; expected committed "
                 f"fixture test/avito/w_task_1.csv, or run "
-                f"`bash test/avito/workloads/dump_tasks.sh` and set NEURDB_TASK_CSV"
+                f"`bash script/experiment/vldb-2026-neurengine/neurengine/dump_tasks.sh` and set NEURDB_TASK_CSV"
             )
     table = os.environ.get("NEURDB_TASK_TABLE", "w_task_1")
     return load_task_table(
