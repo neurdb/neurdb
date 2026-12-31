@@ -28,6 +28,7 @@ void init_train_task_spec(TrainTaskSpec *task, const char *architecture,
   task->target = strdup(target);
   task->nclass = nclass;
   task->colTypes = NULL;
+  task->search_budget = 0;
 }
 
 void init_inference_task_spec(InferenceTaskSpec *task, const char *architecture,
@@ -117,6 +118,7 @@ void task_append_to_json(cJSON *json, void *task_spec, MLTask ml_task) {
       cJSON *spec_json = cJSON_CreateObject();
       cJSON_AddNumberToObject(spec_json, "batchSize", spec->batch_size);
       cJSON_AddNumberToObject(spec_json, "epoch", spec->epoch);
+      cJSON_AddNumberToObject(spec_json, "searchBudget", spec->search_budget);
       cJSON_AddNumberToObject(spec_json, "nBatchTrain", spec->n_batch_train);
       cJSON_AddNumberToObject(spec_json, "nBatchEval", spec->n_batch_eval);
       cJSON_AddNumberToObject(spec_json, "nBatchTest", spec->n_batch_test);

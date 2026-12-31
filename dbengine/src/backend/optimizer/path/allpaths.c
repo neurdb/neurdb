@@ -27,6 +27,8 @@
 #include "miscadmin.h"
 #include "neurdb/guc.h"
 #include "nodes/makefuncs.h"
+#include "catalog/pg_type.h"
+#include "parser/parse_func.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/supportnodes.h"
 #ifdef OPTIMIZER_DEBUG
@@ -2609,6 +2611,39 @@ set_subquery_pathlist(PlannerInfo *root, RelOptInfo *rel,
 			switch (qual_is_pushdown_safe(subquery, rti, rinfo, &safetyInfo))
 			{
 				case PUSHDOWN_SAFE:
+					if (subquery->commandType == CMD_PREDICT)
+					{
+						/*
+						 * NEURDB: a qual pushed below PREDICT must filter only
+						 * the rows to predict, never the labelled rows the
+						 * model trains on (or, for an in-context model, its
+						 * context): otherwise pushdown would change the model
+						 * and hence the predictions.  The PREDICT executor
+						 * scans its input once per training epoch and once for
+						 * inference; the pushed qual is therefore guarded as
+						 * (nr_predict_training_phase() OR qual), which passes
+						 * every row during training and applies the qual only
+						 * during inference.  The original qual also stays
+						 * above the operator, so the result is the same as
+						 * without pushdown.  Without the guard function
+						 * (extension not installed) nothing is pushed.
+						 */
+						Oid			guard = LookupFuncName(list_make1(makeString("nr_predict_training_phase")),
+														   0, NULL, true);
+
+						if (OidIsValid(guard))
+						{
+							Expr	   *phase = (Expr *) makeFuncExpr(guard, BOOLOID, NIL,
+																	 InvalidOid, InvalidOid,
+																	 COERCE_EXPLICIT_CALL);
+
+							subquery_push_qual(subquery, rte, rti,
+											   (Node *) make_orclause(list_make2(phase,
+																				 copyObject(clause))));
+						}
+						upperrestrictlist = lappend(upperrestrictlist, rinfo);
+						break;
+					}
 					/* Push it down */
 					subquery_push_qual(subquery, rte, rti, clause);
 					break;

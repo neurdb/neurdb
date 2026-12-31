@@ -1237,7 +1237,55 @@ exec_simple_query(const char *query_string)
 		 * normal plan/portal path and the trailing EndCommand are skipped.
 		 */
 		bool		neurqo_handled = false;
-		if (neurqo_enabled && querytree_list != NIL &&
+		Query	   *neurqo_ctas_select = NULL;
+		CreateTableAsStmt *neurqo_ctas = NULL;
+
+		/*
+		 * NeurQO also takes the SELECT of a plain CREATE TABLE AS (not a
+		 * materialized view, not WITH NO DATA, not IF NOT EXISTS): the SELECT
+		 * is rewritten as ExecCreateTableAs would, then optimized like a
+		 * top-level SELECT with its result written into the new table.
+		 */
+		if (neurqo_enabled && list_length(querytree_list) == 1)
+		{
+			Query	   *top = linitial_node(Query, querytree_list);
+
+			if (top->commandType == CMD_UTILITY &&
+				IsA(top->utilityStmt, CreateTableAsStmt))
+			{
+				CreateTableAsStmt *ctas = (CreateTableAsStmt *) top->utilityStmt;
+
+				if (ctas->objtype == OBJECT_TABLE && !ctas->if_not_exists &&
+					!ctas->into->skipData && ctas->into->viewQuery == NULL &&
+					IsA(ctas->query, Query))
+				{
+					List	   *rewritten = QueryRewrite(copyObject(castNode(Query, ctas->query)));
+
+					if (list_length(rewritten) == 1 &&
+						linitial_node(Query, rewritten)->commandType == CMD_SELECT)
+					{
+						neurqo_ctas = ctas;
+						neurqo_ctas_select = linitial_node(Query, rewritten);
+					}
+				}
+			}
+		}
+
+		if (neurqo_ctas_select != NULL)
+		{
+			query_splitting_algorithm = RelationshipCenter;
+			if (snapshot_set)
+			{
+				PopActiveSnapshot();
+				snapshot_set = false;
+			}
+			CHECK_FOR_INTERRUPTS();
+			doQSparseInto(query_string, commandTag, parsetree->stmt,
+						  neurqo_ctas_select, neurqo_ctas->into, &qc);
+			MemoryContextSwitchTo(oldcontext);
+			neurqo_handled = true;
+		}
+		else if (neurqo_enabled && querytree_list != NIL &&
 			linitial_node(Query, querytree_list)->commandType == CMD_SELECT)
 		{
 			query_splitting_algorithm = RelationshipCenter;

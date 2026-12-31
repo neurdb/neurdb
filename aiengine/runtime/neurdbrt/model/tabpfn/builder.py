@@ -32,6 +32,7 @@ from neurdbrt.dataloader import StreamingDataSet
 from neurdbrt.log import logger
 
 from ..base import BuilderBase
+from ..typed import record_stage, split_labelled
 from .model import REGRESSION, TabPFNPredictor
 from .runner import run_tabular_task
 from .stateful import StatefulTabPFN
@@ -101,10 +102,16 @@ class TabPFNModelBuilder(BuilderBase):
         await self._drain(val_loader, eva_batch_num)
         await self._drain(test_loader, test_batch_num)
 
+        # rows with a NULL target are prediction-only: keep them out of the context
+        rows, labels, n_prediction_only = split_labelled(rows, labels)
+        if not rows:
+            raise ValueError("TabPFN context is empty: every row has a NULL target")
+
         feat_df = pd.DataFrame(rows, columns=feature_names)
         log.info(
             "context collected",
             n_context=len(feat_df),
+            n_prediction_only=n_prediction_only,
             n_features=len(feature_names),
             task_type=self._task_type,
         )
@@ -120,11 +127,19 @@ class TabPFNModelBuilder(BuilderBase):
         stateful.fit_context(feat_df, labels)
         self._model = stateful
 
+        elapsed = time.time() - start
         log.info(
             "context fitted",
             n_context=stateful.n_context,
             col_to_stype=stateful.col_to_stype,
-            elapsed_s=round(time.time() - start, 2),
+            elapsed_s=round(elapsed, 2),
+        )
+        record_stage(
+            "tabpfn",
+            "train",
+            total_s=elapsed,
+            n_labelled=stateful.n_context,
+            n_prediction_only=n_prediction_only,
         )
 
     async def _drain(self, loader: StreamingDataSet, n: int):
@@ -178,10 +193,10 @@ class TabPFNModelBuilder(BuilderBase):
             if batch_idx + 1 == inf_batch_num:
                 break
 
-        log.info(
-            "inference end",
-            batches=batch_idx + 1,
-            elapsed_s=round(time.time() - start, 2),
+        elapsed = time.time() - start
+        log.info("inference end", batches=batch_idx + 1, elapsed_s=round(elapsed, 2))
+        record_stage(
+            "tabpfn", "inference", n=sum(len(p) for p in all_preds), total_s=elapsed
         )
         return all_preds
 

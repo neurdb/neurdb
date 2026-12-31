@@ -43,6 +43,8 @@ typedef struct {
     char *target;
     TupleDesc tupdesc;
     int label_col_id;
+    // attribute number of each TRAIN ON column in tupdesc (typed models)
+    int *feature_attnums;
 
     // number of batches for train, eval, test
     int nb_tr, nb_ev, nb_te;

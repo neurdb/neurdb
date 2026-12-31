@@ -37,6 +37,10 @@ typedef struct {
    * (from the tupdesc); consumed by type-aware engine models (e.g. tabpfn).
    * NULL when unused. */
   char *colTypes;
+
+  /* model-search time budget in seconds (GUC nr_search_budget); read by
+   * search-based engine models (e.g. ptnas). 0 = the model's default. */
+  double search_budget;
 } TrainTaskSpec;
 
 typedef struct {

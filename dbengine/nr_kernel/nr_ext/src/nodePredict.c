@@ -66,6 +66,22 @@ static int	nr_nested_ninput = 0;	/* # of passthrough (input) columns */
  */
 static bool nr_explain_only = false;
 
+/*
+ * True while the PREDICT node scans its input for training (or, for an
+ * in-context model, for the context); false during the inference scan.  Read
+ * by nr_predict_training_phase(), which guards quals pushed below PREDICT so
+ * that they filter only the rows to predict (see set_subquery_pathlist).
+ */
+static bool nr_predict_in_training = true;
+
+PG_FUNCTION_INFO_V1(nr_predict_training_phase);
+
+Datum
+nr_predict_training_phase(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_BOOL(nr_predict_in_training);
+}
+
 static char *initFuncName = "nr_pipeline_init";
 #define INIT_PARAMS_ARRAY_SIZE 10
 static Oid	initArgTypes[INIT_PARAMS_ARRAY_SIZE] =
@@ -520,7 +536,8 @@ ExecNeurDBPredict(PlanState *pstate)
 						 */
 						predictstate->is_final = false;
 
-						/* go to inference */
+						/* go to inference: pushed quals now apply */
+						nr_predict_in_training = false;
 						predictstate->nrpstate = NEURDBPREDICT_INFERENCE_COLLECT;
 					}
 				}
@@ -1205,6 +1222,7 @@ ExecInitNeurDBPredict(NeurDBPredict * node, EState *estate, int eflags)
 		{
 			predictstate->nrpstate = NEURDBPREDICT_TRAIN_COLLECT;
 		}
+		nr_predict_in_training = !is_inference;
 	}
 
 	/* initialize caches */
@@ -1256,6 +1274,7 @@ ExecEndNeurDBPredict(NeurDBPredictState * node)
 	nr_mat_ninput = 0;
 	nr_nested_mode = false;
 	nr_nested_ninput = 0;
+	nr_predict_in_training = true;
 
 	ExecFreeExprContext(&node->ps);
 	ExecEndNode(outerPlanState(node));
