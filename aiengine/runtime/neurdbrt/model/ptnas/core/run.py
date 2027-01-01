@@ -153,8 +153,11 @@ def search_and_train(
         _sync(dev)
     t_filter = time.time() - t0
 
-    # Step 2: successive halving over the top-k candidates
+    # Step 2: successive halving over the top-k candidates, on the search device;
+    # the training and validation rows are moved to the device once
     t0 = time.time()
+    train_tf = table_data.train_tf.to(dev)
+    val_tf = table_data.val_tf.to(dev)
     if len(selected) == 1:  # tiny budget: nothing to halve, the proxy's pick is trained directly
         best_arch, best_val, best_state, sh_epochs = list(selected[0][0]), float("nan"), None, 0
     else:
@@ -172,6 +175,8 @@ def search_and_train(
             max_batches_per_epoch=final_max_batches,
             early_stop_patience=final_early_stop,
             deadline=deadline,
+            train_tf=train_tf,
+            val_tf=val_tf,
         )
     _sync(dev)
     t_refine = time.time() - t0
@@ -191,10 +196,10 @@ def search_and_train(
     if best_state is not None:
         model.load_state_dict(best_state)
     train_loader = torch_frame.data.DataLoader(
-        table_data.train_tf, batch_size=final_batch_size, shuffle=True
+        train_tf, batch_size=final_batch_size, shuffle=True
     )
     val_loader = torch_frame.data.DataLoader(
-        table_data.val_tf, batch_size=final_batch_size, shuffle=False
+        val_tf, batch_size=final_batch_size, shuffle=False
     )
     extra_epochs = max(0, final_epochs - sh_epochs)
     if extra_epochs > 0:

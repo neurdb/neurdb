@@ -392,12 +392,20 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
                        max_epochs=50, min_epochs=1, eta=3,
                        train_batch_size=256, dropout_prob=0.2,
                        train_lr=0.001, max_batches_per_epoch=20,
-                       early_stop_patience=10, deadline=None):
+                       early_stop_patience=10, deadline=None,
+                       train_tf=None, val_tf=None):
+    # NeurDB: a candidate keeps its model on the device from round to round
+    # (no copy to the CPU, no rebuild); an eliminated candidate is released,
+    # and the device cache is emptied once, at the end. ``train_tf`` /
+    # ``val_tf``: the tensor frames already on the device (default: the
+    # table's, on the CPU). ``deadline``: no candidate starts training after it.
     print(f"\n🏆 Successive Halving Selection")
     print(f"   Candidates: {len(selected_models)}")
 
-    train_loader = torch_frame.data.DataLoader(table_data.train_tf, batch_size=train_batch_size, shuffle=True)
-    val_loader = torch_frame.data.DataLoader(table_data.val_tf, batch_size=train_batch_size, shuffle=False)
+    train_loader = torch_frame.data.DataLoader(
+        table_data.train_tf if train_tf is None else train_tf, batch_size=train_batch_size, shuffle=True)
+    val_loader = torch_frame.data.DataLoader(
+        table_data.val_tf if val_tf is None else val_tf, batch_size=train_batch_size, shuffle=False)
 
     candidates = [
         {
@@ -405,7 +413,7 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
             "proxy_score": proxy_score,
             "group": group,
             "val_score": val_score,
-            "state_dict": None,
+            "model": None,
             "trained_epochs": 0,
         }
         for arch, proxy_score, group, val_score in selected_models
@@ -418,26 +426,23 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
 
         out_of_time = False
         for i, candidate in enumerate(candidates):
-            if deadline is not None and time.time() >= deadline and (candidate_scores or candidate["state_dict"] is not None):
+            if deadline is not None and time.time() >= deadline and (candidate_scores or candidate["trained_epochs"] > 0):
                 # budget spent: rank what has been evaluated (this round, plus the rest of the previous round)
-                candidate_scores += [c for c in candidates[i:] if c["state_dict"] is not None]
+                candidate_scores += [c for c in candidates[i:] if c["trained_epochs"] > 0]
                 out_of_time = True
                 break
             arch = candidate["arch"]
-            proxy_score = candidate["proxy_score"]
-            group = candidate["group"]
             print(f"     Training {i+1}/{len(candidates)}: {arch}")
-            stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
-            model = build_model(
-                space_name=space_name,
-                arch=arch,
-                table_data=table_data,
-                stype_encoder_dict=stype_encoder_dict,
-                dropout_prob=dropout_prob,
-                out_channels=1,
-            )
-            if candidate["state_dict"] is not None:
-                model.load_state_dict(candidate["state_dict"])
+            model = candidate["model"]
+            if model is None:
+                model = build_model(
+                    space_name=space_name,
+                    arch=arch,
+                    table_data=table_data,
+                    stype_encoder_dict=construct_stype_encoder_dict(default_stype_encoder_cls_kwargs),
+                    dropout_prob=dropout_prob,
+                    out_channels=1,
+                )
 
             model, _ = train_model(model, train_loader, val_loader, is_regression,
                                    num_epochs=current_epochs, lr=train_lr,
@@ -446,22 +451,17 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
             val_score = evaluate_model(model, val_loader, is_regression)[0]
             candidate_scores.append({
                 "arch": arch,
-                "proxy_score": proxy_score,
-                "group": group,
+                "proxy_score": candidate["proxy_score"],
+                "group": candidate["group"],
                 "val_score": val_score,
-                "state_dict": clone_state_dict_to_cpu(model),
+                "model": model,
                 "trained_epochs": candidate["trained_epochs"] + current_epochs,
             })
 
-            del model
-            if str(device).startswith('cuda'):
-                torch.cuda.empty_cache()
-                torch.cuda.synchronize()
-            gc.collect()
-
         candidate_scores.sort(key=lambda x: x["val_score"], reverse=not is_regression)
         keep_count = max(1, math.ceil(len(candidates) / eta))
-        candidates = candidate_scores[:keep_count]
+        candidates = candidate_scores[:keep_count]  # the others are released here
+        del candidate_scores
         print(
             f"     Kept top {len(candidates)}, best val: {candidates[0]['val_score']:.4f}, "
             f"winner cumulative epochs: {candidates[0]['trained_epochs']}"
@@ -477,11 +477,16 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
     winner = candidates[0]
     best_arch = winner["arch"]
     best_val_score = winner["val_score"]
+    winner_epochs = winner["trained_epochs"]
+    best_state = winner["model"].state_dict() if winner["model"] is not None else None
+    del candidates, winner
+    if str(device).startswith('cuda'):
+        torch.cuda.empty_cache()
     print(
         f"   🏆 Best: {best_arch}, val={best_val_score:.4f}, "
-        f"cumulative epochs={winner['trained_epochs']}"
+        f"cumulative epochs={winner_epochs}"
     )
-    return best_arch, best_val_score, winner["state_dict"], winner["trained_epochs"]
+    return best_arch, best_val_score, best_state, winner_epochs
 
 
 def train_model(model, train_loader, val_loader, is_regression,
