@@ -19,8 +19,12 @@ trains models all the time. While the workers are spawned the entry module
 of the parent is hidden, because the AI engine's ``server.py`` starts the
 server when it is imported. Each worker imports ``neurdbrt.app`` first (the
 import order the AI engine needs), runs one intra-op thread and never uses
-CUDA. A task carries only the column statistics of the table, the shape of
-the proxy input (pTProxy feeds a tensor of ones) and the architectures.
+CUDA. A task carries the column statistics of the table, the mini-batch the
+proxy reads and the architectures.
+
+Data. pTProxy reads a mini-batch of real rows, sampled from the training
+table and encoded once by the search; every architecture is scored on the
+same mini-batch. (pTNAS itself feeds a tensor of ones of the same shape.)
 
 Every architecture is scored with its own seed, derived from the search seed
 and the architecture, so a score depends neither on the number of workers
@@ -90,9 +94,10 @@ def _score_one(ctx: Dict, arch: Sequence[int]) -> Tuple[float, Optional[str]]:
         )
         net = model.mlp if ctx["space_name"] == "mlp" else model.backbone
         score, _ = ptproxy_score(
-            arch=net, batch_data=torch.ones(ctx["shape"]), device="cpu",
+            arch=net, batch_data=ctx["x"], device="cpu",
             use_wo_embedding=False, linearize_target=None,
             epsilon=1e-5, weight_mode="traj_width", use_fp64=False,
+            respect_input=True,  # score on the rows, not on a tensor of ones
         )
     except Exception:
         return FAILED_SCORE, traceback.format_exc(limit=3)
@@ -187,7 +192,8 @@ class CPUFilter:
                  workers: Optional[int] = None):
         meta = types.SimpleNamespace(col_stats=table_data.col_stats,
                                      col_names_dict=table_data.col_names_dict)
-        self.ctx = dict(meta=meta, space_name=space_name, shape=tuple(x.shape), seed=int(seed))
+        self.ctx = dict(meta=meta, space_name=space_name, x=x.detach().to("cpu").contiguous(),
+                        seed=int(seed))
         self.workers = filter_workers() if workers is None else max(1, int(workers))
         self.n_scored = 0
         self.n_failed = 0

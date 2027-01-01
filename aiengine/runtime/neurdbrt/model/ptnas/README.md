@@ -26,8 +26,10 @@ Features go through the same `TabularPreprocessor` as `tabpfn`.
   steps on an in-memory table.
 - `filtering.py` runs the filtering phase on CPU workers: the EA stays the
   controller and hands each generation to a process pool shared by all
-  searches, started when the AI engine starts. Each architecture is scored
-  with its own seed, so the scores do not depend on the number of workers.
+  searches, started when the AI engine starts. The proxy reads a mini-batch
+  of real training rows (pTNAS feeds a tensor of ones), the same for every
+  architecture. Each architecture is scored with its own seed, so the scores
+  do not depend on the number of workers.
   The refinement phase and the final training run on the GPU.
 - `stateful.py` / `builder.py` connect it to the engine's two-phase protocol.
 
