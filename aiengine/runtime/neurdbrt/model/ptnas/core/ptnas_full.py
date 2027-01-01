@@ -130,7 +130,10 @@ def get_num_cols(table_data):
     return sum(len(names) for names in table_data.col_names_dict.values())
 
 
-def build_model(space_name, arch, table_data, stype_encoder_dict, dropout_prob=0.2, out_channels=1):
+def build_model(space_name, arch, table_data, stype_encoder_dict, dropout_prob=0.2, out_channels=1,
+                device=None):
+    # NeurDB: ``device`` overrides the module-level device (the CPU filtering workers)
+    device = globals()["device"] if device is None else device
     num_cols = get_num_cols(table_data)
     if space_name == 'mlp':
         return PTNASMLP(
@@ -257,7 +260,9 @@ def resolve_time_aware_search_hparams(
     return best_cfg
 
 
-def prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256):
+def prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256, device=None):
+    # NeurDB: ``device`` overrides the module-level device (the CPU filtering phase)
+    device = globals()["device"] if device is None else device
     print(f"\n🔍 Preparing sample batch for proxy evaluation...")
     sample_size = min(sample_size, len(table_data.train_tf))
     sample_indices = random.sample(range(len(table_data.train_tf)), sample_size)

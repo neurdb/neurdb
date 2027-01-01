@@ -3,12 +3,22 @@
 ``search_and_train`` runs the same steps as ``ptnas_full.main`` (pTProxy-scored
 evolutionary filtering -> successive halving -> warm-started final training)
 on an in-memory :class:`TableData` instead of a dataset directory, and returns
-the trained model with per-stage wall-clock times. It reuses the functions of
-``ptnas_full`` unchanged; only the module-level ``device`` is set here.
+the trained model with per-stage wall-clock times.
+
+Placement: the filtering phase runs on CPU workers (``..filtering``), the
+refinement phase and the final training on ``device``.
+
+Environment:
+- ``NEURDB_PTNAS_SPACE``: ``xlarge`` (default; 2-6 residual blocks of width
+  32-256, 5,456 architectures) or ``large`` (2-4 blocks, 336 architectures).
+- ``NEURDB_PTNAS_FILTER_DEVICE``: ``cpu`` (default) or ``search`` (the
+  original pTNAS filtering, on ``device``).
+- ``NEURDB_PTNAS_FILTER_WORKERS``: CPU workers of the filtering phase (default 4).
 """
 
 from __future__ import annotations
 
+import os
 import time
 from typing import Callable, Dict, Optional
 
@@ -17,12 +27,29 @@ import pandas as pd
 import torch
 import torch_frame.data
 
+from ..filtering import CPUFilter, make_evaluate
 from . import ptnas_full as pf
 from .encoders import construct_stype_encoder_dict, default_stype_encoder_cls_kwargs
+from .search_algorithm import evolutionary_algorithm
+from .search_space import PTNASMLP, PTNASResNet
 from .table_data import TableData, TaskType
 
 # pTNAS default search-time budget (T_max), in seconds
 DEFAULT_TIME_BUDGET = 10.0
+
+# ResNet search spaces: (numbers of residual blocks, widths of one block)
+RESNET_SPACES = {
+    "large": ([2, 3, 4], [32, 64, 128, 256]),
+    "xlarge": ([2, 3, 4, 5, 6], [32, 64, 128, 256]),
+}
+
+
+def _apply_resnet_space() -> str:
+    name = os.environ.get("NEURDB_PTNAS_SPACE", "xlarge")
+    if name not in RESNET_SPACES:
+        name = "xlarge"
+    PTNASResNet.space_blocks, PTNASResNet.space_channels = RESNET_SPACES[name]
+    return name
 
 
 def _sync(device: torch.device) -> None:
@@ -62,6 +89,8 @@ def search_and_train(
     is_regression = table_data.task_type == TaskType.REGRESSION
 
     budget = float(given_time_budget or DEFAULT_TIME_BUDGET)
+    space_size = _apply_resnet_space() if space_name == "resnet" else "large"
+    filter_device = os.environ.get("NEURDB_PTNAS_FILTER_DEVICE", "cpu")
     cfg = pf.resolve_time_aware_search_hparams(
         budget,
         dataset_name=dataset_name,
@@ -72,7 +101,7 @@ def search_and_train(
     log(
         "ptnas plan",
         budget_s=budget,
-        space=space_name,
+        space=f"{space_name}/{space_size}",
         population=cfg["population"],
         generations=cfg["generations"],
         top_k=cfg["top_k"],
@@ -82,21 +111,46 @@ def search_and_train(
     # Step 1: pTProxy-scored evolutionary filtering
     t0 = time.time()
     deadline = t0 + budget  # the planner estimates the search time; the deadline enforces it
-    x_encoded = pf.prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256)
-    stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
-    selected = pf.full_ea_selection(
-        space_name=space_name,
-        table_data=table_data,
-        sample_batch_x=x_encoded,
-        col_stats=table_data.col_stats,
-        col_names_dict=table_data.col_names_dict,
-        stype_encoder_dict=stype_encoder_dict,
-        out_channels=1,
-        top_k=cfg["top_k"],
-        population_size=cfg["population"],
-        generations=cfg["generations"],
-    )
-    _sync(dev)
+    filter_info = {"device": filter_device}
+    if filter_device == "cpu":
+        # on CPU workers; the filtering phase may take at most half of the budget
+        x_encoded = pf.prepare_sample_batch_for_proxy(
+            table_data, space_name, sample_size=256, device="cpu"
+        )
+        with CPUFilter(table_data, space_name, x_encoded, seed) as flt:
+            ea_results = evolutionary_algorithm(
+                model_class=PTNASMLP if space_name == "mlp" else PTNASResNet,
+                evaluate_func=make_evaluate(flt),
+                population_size=cfg["population"],
+                generations=cfg["generations"],
+                elite_size=10,
+                mutation_rate=0.3,
+                deadline=t0 + budget / 2,
+            )
+            filter_info.update(workers=flt.workers, n_scored=flt.n_scored,
+                               n_failed=flt.n_failed, n_in_process=flt.n_in_process)
+            if flt.n_failed:
+                log("ptnas filtering: architectures failed to score",
+                    n_failed=flt.n_failed, first_error=flt.first_error)
+        ea_results.sort(key=lambda r: r[1], reverse=True)
+        selected = [(arch, score, "full", None) for arch, score in ea_results[: cfg["top_k"]]]
+    else:
+        # the original pTNAS filtering, on the search device
+        x_encoded = pf.prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256)
+        stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
+        selected = pf.full_ea_selection(
+            space_name=space_name,
+            table_data=table_data,
+            sample_batch_x=x_encoded,
+            col_stats=table_data.col_stats,
+            col_names_dict=table_data.col_names_dict,
+            stype_encoder_dict=stype_encoder_dict,
+            out_channels=1,
+            top_k=cfg["top_k"],
+            population_size=cfg["population"],
+            generations=cfg["generations"],
+        )
+        _sync(dev)
     t_filter = time.time() - t0
 
     # Step 2: successive halving over the top-k candidates
@@ -163,6 +217,8 @@ def search_and_train(
         "best_val": float(best_val),
         "is_regression": is_regression,
         "config": {k: v for k, v in cfg.items()},
+        "space": f"{space_name}/{space_size}",
+        "filter": filter_info,
         "timings": {
             "filter_s": t_filter,
             "refine_s": t_refine,

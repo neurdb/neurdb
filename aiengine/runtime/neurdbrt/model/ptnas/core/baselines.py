@@ -102,8 +102,8 @@ def eanas_search_and_train(table_data, *, given_time_budget=None, device="cuda:0
     population, best, n_eval = collections.deque(), None, 0
     while best is None or time.time() < deadline:
         if len(population) < EA_POPULATION:
-            arch = [random.choice(PTNASResNet.channel_choices_large)
-                    for _ in range(random.choice(PTNASResNet.blocks_choices_large))]
+            arch = [random.choice(PTNASResNet.space_channels)
+                    for _ in range(random.choice(PTNASResNet.space_blocks))]
         else:
             sample = random.sample(list(population), EA_SAMPLE)
             parent = min(sample, key=lambda r: r["val"]) if is_reg else max(sample, key=lambda r: r["val"])

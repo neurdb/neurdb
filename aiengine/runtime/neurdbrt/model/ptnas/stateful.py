@@ -118,6 +118,11 @@ class StatefulPTNAS:
         self.n_train, self.n_val = len(train_df), len(val_df)
         self.report = {
             "strategy": out.get("strategy", "ptnas"),
+            "space": out.get("space", self.space_name),
+            "filter_device": out.get("filter", {}).get("device"),
+            "filter_workers": out.get("filter", {}).get("workers"),
+            "n_scored": out.get("filter", {}).get("n_scored"),
+            "n_failed": out.get("filter", {}).get("n_failed"),
             "arch": out["arch"],
             "best_val": out["best_val"],
             "search_budget_s": self.search_budget,

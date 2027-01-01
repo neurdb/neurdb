@@ -113,6 +113,12 @@ class PTNASResNet(Module, BaseSearchSpace):
     blocks_choices_xlarge = [2, 3, 4, 5, 6]
     channel_choices_xlarge = [32, 64, 128, 256]
 
+    # NeurDB: the space that the EA samples, mutates and crosses over in.
+    # Default: the xlarge space, 2-6 residual blocks of width 32-256 each
+    # (4^2 + ... + 4^6 = 5,456 architectures; the large space has 336).
+    space_blocks = blocks_choices_xlarge
+    space_channels = channel_choices_xlarge
+
     def __init__(
             self,
             channels: int,
@@ -270,8 +276,8 @@ class PTNASResNet(Module, BaseSearchSpace):
         if not mutated or random.random() >= mutation_rate:
             return mutated
 
-        min_depth = min(PTNASResNet.blocks_choices_large)
-        max_depth = max(PTNASResNet.blocks_choices_large)
+        min_depth = min(PTNASResNet.space_blocks)
+        max_depth = max(PTNASResNet.space_blocks)
 
         operations = ["change_width"]
         if len(mutated) < max_depth:
@@ -283,11 +289,11 @@ class PTNASResNet(Module, BaseSearchSpace):
 
         if operation == "change_width":
             idx = random.randrange(len(mutated))
-            choices = [c for c in PTNASResNet.channel_choices_large if c != mutated[idx]]
-            mutated[idx] = random.choice(choices or PTNASResNet.channel_choices_large)
+            choices = [c for c in PTNASResNet.space_channels if c != mutated[idx]]
+            mutated[idx] = random.choice(choices or PTNASResNet.space_channels)
         elif operation == "insert_layer":
             insert_idx = random.randint(0, len(mutated))
-            mutated.insert(insert_idx, random.choice(PTNASResNet.channel_choices_large))
+            mutated.insert(insert_idx, random.choice(PTNASResNet.space_channels))
         else:  # delete_layer
             delete_idx = random.randrange(len(mutated))
             del mutated[delete_idx]

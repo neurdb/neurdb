@@ -39,6 +39,10 @@ class PTNASMLP(Module, BaseSearchSpace):
     blocks_choices_large = [2, 3, 4]
     channel_choices_large = [32, 64, 128, 256]
 
+    # NeurDB: the space that the EA samples, mutates and crosses over in
+    space_blocks = blocks_choices_large
+    space_channels = channel_choices_large
+
     def __init__(
             self,
             channels: int,
@@ -173,8 +177,8 @@ class PTNASMLP(Module, BaseSearchSpace):
         if not mutated or random.random() >= mutation_rate:
             return mutated
 
-        min_depth = min(PTNASMLP.blocks_choices_large)
-        max_depth = max(PTNASMLP.blocks_choices_large)
+        min_depth = min(PTNASMLP.space_blocks)
+        max_depth = max(PTNASMLP.space_blocks)
 
         operations = ["change_width"]
         if len(mutated) < max_depth:
@@ -186,11 +190,11 @@ class PTNASMLP(Module, BaseSearchSpace):
 
         if operation == "change_width":
             idx = random.randrange(len(mutated))
-            choices = [c for c in PTNASMLP.channel_choices_large if c != mutated[idx]]
-            mutated[idx] = random.choice(choices or PTNASMLP.channel_choices_large)
+            choices = [c for c in PTNASMLP.space_channels if c != mutated[idx]]
+            mutated[idx] = random.choice(choices or PTNASMLP.space_channels)
         elif operation == "insert_layer":
             insert_idx = random.randint(0, len(mutated))
-            mutated.insert(insert_idx, random.choice(PTNASMLP.channel_choices_large))
+            mutated.insert(insert_idx, random.choice(PTNASMLP.space_channels))
         else:  # delete_layer
             delete_idx = random.randrange(len(mutated))
             del mutated[delete_idx]
