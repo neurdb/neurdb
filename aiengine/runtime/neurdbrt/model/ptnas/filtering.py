@@ -19,8 +19,8 @@ trains models all the time. While the workers are spawned the entry module
 of the parent is hidden, because the AI engine's ``server.py`` starts the
 server when it is imported. Each worker imports ``neurdbrt.app`` first (the
 import order the AI engine needs), runs one intra-op thread and never uses
-CUDA. A task carries the column statistics of the table, the mini-batch the
-proxy reads and the architectures.
+CUDA. A worker exits when the AI engine exits. A task carries the column
+statistics of the table, the mini-batch the proxy reads and the architectures.
 
 Data. pTProxy reads a mini-batch of real rows, sampled from the training
 table and encoded once by the search; every architecture is scored on the
@@ -40,6 +40,7 @@ import multiprocessing as mp
 import os
 import sys
 import threading
+import time
 import traceback
 import types
 import zlib
@@ -110,7 +111,23 @@ def _score_chunk(task: Tuple[Dict, List[Tuple[int, ...]]]) -> List[Tuple[float, 
     return [_score_one(ctx, a) for a in archs]
 
 
+_WATCHDOG: Optional[threading.Thread] = None
+
+
+def _exit_with_parent(parent: int) -> None:
+    # a worker blocks on its task queue and would outlive the AI engine
+    while os.getppid() == parent:
+        time.sleep(2.0)
+    os._exit(0)
+
+
 def _noop(_=None) -> int:
+    # the first task of every worker: it also starts the parent watchdog
+    global _WATCHDOG
+    if _WATCHDOG is None:
+        _WATCHDOG = threading.Thread(target=_exit_with_parent, args=(os.getppid(),),
+                                     name="ptnas-watchdog", daemon=True)
+        _WATCHDOG.start()
     return os.getpid()
 
 
