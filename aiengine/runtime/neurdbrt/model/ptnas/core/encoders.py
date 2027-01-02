@@ -1,7 +1,7 @@
+from typing import Any, Dict
+
 import torch
 import torch_frame
-
-from typing import Any, Dict
 
 default_stype_encoder_cls_kwargs: Dict[torch_frame.stype, Any] = {
     torch_frame.categorical: (torch_frame.nn.EmbeddingEncoder, {}),
@@ -16,12 +16,10 @@ default_stype_encoder_cls_kwargs: Dict[torch_frame.stype, Any] = {
 
 
 def construct_stype_encoder_dict(
-        stype_encoder_cls_kwargs: Dict[torch_frame.stype, Any],
+    stype_encoder_cls_kwargs: Dict[torch_frame.stype, Any],
 ) -> Dict[torch_frame.stype, torch.nn.Module]:
     stype_encoder_dict = {
-        stype: stype_encoder_cls_kwargs[stype][0](
-            **stype_encoder_cls_kwargs[stype][1]
-        )
+        stype: stype_encoder_cls_kwargs[stype][0](**stype_encoder_cls_kwargs[stype][1])
         for stype in stype_encoder_cls_kwargs.keys()
     }
     return stype_encoder_dict

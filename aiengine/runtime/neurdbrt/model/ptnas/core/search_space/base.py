@@ -19,7 +19,9 @@ class BaseSearchSpace(ABC):
 
     @staticmethod
     @abstractmethod
-    def mutate_architecture(architecture: List[int], mutation_rate: float = 0.3) -> List[int]:
+    def mutate_architecture(
+        architecture: List[int], mutation_rate: float = 0.3
+    ) -> List[int]:
         """
         Mutate an architecture by randomly changing some channels
 
@@ -34,7 +36,9 @@ class BaseSearchSpace(ABC):
 
     @staticmethod
     @abstractmethod
-    def crossover_architectures(parent1: List[int], parent2: List[int]) -> Tuple[List[int], List[int]]:
+    def crossover_architectures(
+        parent1: List[int], parent2: List[int]
+    ) -> Tuple[List[int], List[int]]:
         """
         Crossover two architectures to create two children
 
@@ -46,4 +50,3 @@ class BaseSearchSpace(ABC):
             Two child architectures
         """
         pass
-

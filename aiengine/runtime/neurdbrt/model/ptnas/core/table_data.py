@@ -1,13 +1,12 @@
 import os
-import pandas as pd
+import pickle
 from dataclasses import dataclass
 from enum import Enum
-import pickle
+from typing import Dict, Optional, Union
 
+import pandas as pd
 import torch_frame
 from torch_frame import stype
-
-from typing import Union, Optional, Dict
 from torch_frame.config import (
     ImageEmbedderConfig,
     TextEmbedderConfig,
@@ -15,10 +14,9 @@ from torch_frame.config import (
 )
 
 TextEmbedderCFG = Optional[TextEmbedderConfig]
-TextTokenizerCFG = Union[dict[str, TextTokenizerConfig],
-                         TextTokenizerConfig, None]
-ImageEmbedderCFG = Union[dict[str, ImageEmbedderConfig],
-                         ImageEmbedderConfig, None]
+TextTokenizerCFG = Union[dict[str, TextTokenizerConfig], TextTokenizerConfig, None]
+ImageEmbedderCFG = Union[dict[str, ImageEmbedderConfig], ImageEmbedderConfig, None]
+
 
 class TaskType(Enum):
     """Local stand-in for ``relbench.base.TaskType`` (same member names), so
@@ -36,8 +34,7 @@ ColTypeDictHint = Union[Dict[str, Dict[str, stype]], Dict[str, stype]]
 
 
 def load_col_types(
-        cache_path: str,
-        file_name: str = DEFAULT_COL_DICT_NAME
+    cache_path: str, file_name: str = DEFAULT_COL_DICT_NAME
 ) -> ColTypeDictHint:
     """
     Load the column types from the cache.
@@ -50,9 +47,9 @@ def load_col_types(
 
 
 def save_col_types(
-        cache_path: str,
-        col_type_dict: ColTypeDictHint,
-        file_name: str = DEFAULT_COL_DICT_NAME
+    cache_path: str,
+    col_type_dict: ColTypeDictHint,
+    file_name: str = DEFAULT_COL_DICT_NAME,
 ) -> None:
     """
     Save the column types to the cache.
@@ -76,12 +73,12 @@ class TableData(object):
         self.is_materialize = False
 
     def materilize(
-            self,
-            col_to_sep: Optional[dict[str, Optional[str]]] = None,
-            col_to_text_embedder_cfg: Optional[TextEmbedderCFG] = None,
-            col_to_text_tokenizer_cfg: TextEmbedderCFG = None,
-            col_to_image_embedder_cfg: TextTokenizerCFG = None,
-            col_to_time_format: ImageEmbedderCFG = None,
+        self,
+        col_to_sep: Optional[dict[str, Optional[str]]] = None,
+        col_to_text_embedder_cfg: Optional[TextEmbedderCFG] = None,
+        col_to_text_tokenizer_cfg: TextEmbedderCFG = None,
+        col_to_image_embedder_cfg: TextTokenizerCFG = None,
+        col_to_time_format: ImageEmbedderCFG = None,
     ):
         if self.is_materialize:
             return
@@ -101,17 +98,12 @@ class TableData(object):
         self._train_dataset = train_dataset
         self._train_tf = train_dataset.tensor_frame
         self._col_stats = train_dataset.col_stats
-        self._val_tf = train_dataset.convert_to_tensor_frame(
-            self.val_df)
-        self._test_tf = train_dataset.convert_to_tensor_frame(
-            self.test_df)
+        self._val_tf = train_dataset.convert_to_tensor_frame(self.val_df)
+        self._test_tf = train_dataset.convert_to_tensor_frame(self.test_df)
 
         self.is_materialize = True
 
-    def save_to_dir(
-            self,
-            dir_path: str
-    ):
+    def save_to_dir(self, dir_path: str):
         if not os.path.exists(dir_path):
             os.makedirs(dir_path, exist_ok=True)
 
@@ -139,7 +131,7 @@ class TableData(object):
 
     @staticmethod
     def load_from_dir(
-            dir_path: str,
+        dir_path: str,
     ):
 
         train_df_path = os.path.join(dir_path, "train.csv")
@@ -173,14 +165,14 @@ class TableData(object):
             table_data.is_materialize = True
             # update the train_tf, val_tf, test_tf, col_stats
             table_data._train_tf, table_data._col_stats = torch_frame.load(
-                path=train_tf_path)
+                path=train_tf_path
+            )
             table_data._val_tf, _ = torch_frame.load(path=val_tf_path)
             table_data._test_tf, _ = torch_frame.load(path=test_tf_path)
             print(f" ==> load material dataset from {dir_path}")
         else:
             table_data.is_materialize = False
-            print(
-                f" ==> load raw dataset from {dir_path}, need material first")
+            print(f" ==> load raw dataset from {dir_path}, need material first")
         return table_data
 
     @property

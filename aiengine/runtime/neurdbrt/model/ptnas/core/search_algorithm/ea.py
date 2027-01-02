@@ -13,14 +13,14 @@ from ..search_space import BaseSearchSpace
 
 
 def evolutionary_algorithm(
-        model_class: Type[BaseSearchSpace],
-        evaluate_func,
-        population_size: int = 50,
-        generations: int = 20,
-        elite_size: int = 10,
-        mutation_rate: float = 0.3,
-        allowed_architectures: List[List[int]] = None,
-        deadline: float = None,
+    model_class: Type[BaseSearchSpace],
+    evaluate_func,
+    population_size: int = 50,
+    generations: int = 20,
+    elite_size: int = 10,
+    mutation_rate: float = 0.3,
+    allowed_architectures: List[List[int]] = None,
+    deadline: float = None,
 ) -> List[Tuple[List[int], float]]:
     """
     Run evolutionary algorithm to find best architectures
@@ -75,7 +75,9 @@ def evolutionary_algorithm(
         print(f"   Generation {generation + 1}/{generations}...")
 
         if deadline is not None and generation > 0 and time.time() >= deadline:
-            print(f"   Time budget of the filtering phase spent after {generation} generations")
+            print(
+                f"   Time budget of the filtering phase spent after {generation} generations"
+            )
             break
 
         # Evaluate population
@@ -96,11 +98,19 @@ def evolutionary_algorithm(
 
         # Keep only the best individuals (remove duplicates and keep top ones)
         # Convert to tuples for hashing, then back to lists
-        best_individuals_tuples = [(tuple(arch), score) for arch, score in best_individuals]
-        best_individuals_tuples = list(set(best_individuals_tuples))  # Remove duplicates
+        best_individuals_tuples = [
+            (tuple(arch), score) for arch, score in best_individuals
+        ]
+        best_individuals_tuples = list(
+            set(best_individuals_tuples)
+        )  # Remove duplicates
         best_individuals_tuples.sort(key=lambda x: x[1], reverse=True)
-        best_individuals_tuples = best_individuals_tuples[:population_size]  # Keep top population_size
-        best_individuals = [(list(arch), score) for arch, score in best_individuals_tuples]
+        best_individuals_tuples = best_individuals_tuples[
+            :population_size
+        ]  # Keep top population_size
+        best_individuals = [
+            (list(arch), score) for arch, score in best_individuals_tuples
+        ]
 
         # Use current generation scores for selection
         arch_scores = current_scores

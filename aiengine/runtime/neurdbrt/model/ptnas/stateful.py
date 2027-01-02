@@ -26,8 +26,8 @@ from torch_frame import stype
 
 from ..tabpfn.model import BINARY, REGRESSION
 from ..tabpfn.preprocess import TabularPreprocessor
-from .core.run import DEFAULT_TIME_BUDGET, predict, search_and_train
 from .core.baselines import select_search_fn
+from .core.run import DEFAULT_TIME_BUDGET, predict, search_and_train
 from .core.table_data import TableData, TaskType
 
 

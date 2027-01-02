@@ -51,7 +51,10 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import torch
 
 from .core import ptnas_full as pf
-from .core.encoders import construct_stype_encoder_dict, default_stype_encoder_cls_kwargs
+from .core.encoders import (
+    construct_stype_encoder_dict,
+    default_stype_encoder_cls_kwargs,
+)
 from .core.proxies.ptproxy import ptproxy_score
 
 DEFAULT_WORKERS = 4
@@ -88,16 +91,23 @@ def _score_one(ctx: Dict, arch: Sequence[int]) -> Tuple[float, Optional[str]]:
             space_name=ctx["space_name"],
             arch=list(arch),
             table_data=ctx["meta"],
-            stype_encoder_dict=construct_stype_encoder_dict(default_stype_encoder_cls_kwargs),
+            stype_encoder_dict=construct_stype_encoder_dict(
+                default_stype_encoder_cls_kwargs
+            ),
             dropout_prob=0.2,
             out_channels=1,
             device="cpu",
         )
         net = model.mlp if ctx["space_name"] == "mlp" else model.backbone
         score, _ = ptproxy_score(
-            arch=net, batch_data=ctx["x"], device="cpu",
-            use_wo_embedding=False, linearize_target=None,
-            epsilon=1e-5, weight_mode="traj_width", use_fp64=False,
+            arch=net,
+            batch_data=ctx["x"],
+            device="cpu",
+            use_wo_embedding=False,
+            linearize_target=None,
+            epsilon=1e-5,
+            weight_mode="traj_width",
+            use_fp64=False,
             respect_input=True,  # score on the rows, not on a tensor of ones
         )
     except Exception:
@@ -105,7 +115,9 @@ def _score_one(ctx: Dict, arch: Sequence[int]) -> Tuple[float, Optional[str]]:
     return float(score), None
 
 
-def _score_chunk(task: Tuple[Dict, List[Tuple[int, ...]]]) -> List[Tuple[float, Optional[str]]]:
+def _score_chunk(
+    task: Tuple[Dict, List[Tuple[int, ...]]],
+) -> List[Tuple[float, Optional[str]]]:
     ctx, archs = task
     torch.set_num_threads(1)
     return [_score_one(ctx, a) for a in archs]
@@ -125,8 +137,12 @@ def _noop(_=None) -> int:
     # the first task of every worker: it also starts the parent watchdog
     global _WATCHDOG
     if _WATCHDOG is None:
-        _WATCHDOG = threading.Thread(target=_exit_with_parent, args=(os.getppid(),),
-                                     name="ptnas-watchdog", daemon=True)
+        _WATCHDOG = threading.Thread(
+            target=_exit_with_parent,
+            args=(os.getppid(),),
+            name="ptnas-watchdog",
+            daemon=True,
+        )
         _WATCHDOG.start()
     return os.getpid()
 
@@ -142,7 +158,11 @@ def _spawn_pool(n: int) -> ProcessPoolExecutor:
         initargs=("neurdbrt.app",),
     )
     main = sys.modules.get("__main__")
-    saved = {k: main.__dict__[k] for k in ("__file__", "__spec__") if main and k in main.__dict__}
+    saved = {
+        k: main.__dict__[k]
+        for k in ("__file__", "__spec__")
+        if main and k in main.__dict__
+    }
     try:
         # hide the entry module, so that the workers do not import server.py
         if main is not None:
@@ -188,7 +208,9 @@ def prewarm(background: bool = True) -> None:
     if n <= 1 or os.environ.get("NEURDB_PTNAS_FILTER_PREWARM", "1") == "0":
         return
     if background:
-        threading.Thread(target=get_pool, args=(n,), name="ptnas-prewarm", daemon=True).start()
+        threading.Thread(
+            target=get_pool, args=(n,), name="ptnas-prewarm", daemon=True
+        ).start()
     else:
         get_pool(n)
 
@@ -205,12 +227,23 @@ def _shutdown_pool() -> None:
 class CPUFilter:
     """Scores architectures with pTProxy on CPU workers, for one search."""
 
-    def __init__(self, table_data, space_name: str, x: torch.Tensor, seed: int,
-                 workers: Optional[int] = None):
-        meta = types.SimpleNamespace(col_stats=table_data.col_stats,
-                                     col_names_dict=table_data.col_names_dict)
-        self.ctx = dict(meta=meta, space_name=space_name, x=x.detach().to("cpu").contiguous(),
-                        seed=int(seed))
+    def __init__(
+        self,
+        table_data,
+        space_name: str,
+        x: torch.Tensor,
+        seed: int,
+        workers: Optional[int] = None,
+    ):
+        meta = types.SimpleNamespace(
+            col_stats=table_data.col_stats, col_names_dict=table_data.col_names_dict
+        )
+        self.ctx = dict(
+            meta=meta,
+            space_name=space_name,
+            x=x.detach().to("cpu").contiguous(),
+            seed=int(seed),
+        )
         self.workers = filter_workers() if workers is None else max(1, int(workers))
         self.n_scored = 0
         self.n_failed = 0
@@ -226,7 +259,9 @@ class CPUFilter:
     def __exit__(self, *exc) -> None:
         self._pool = None  # the pool is shared; it outlives the search
 
-    def _in_process(self, archs: List[Tuple[int, ...]]) -> List[Tuple[float, Optional[str]]]:
+    def _in_process(
+        self, archs: List[Tuple[int, ...]]
+    ) -> List[Tuple[float, Optional[str]]]:
         # one intra-op thread, and the caller's RNG state is kept
         self.n_in_process += len(archs)
         threads = torch.get_num_threads()
@@ -247,7 +282,9 @@ class CPUFilter:
             chunks = [archs[i::n] for i in range(n)]
             try:
                 results = [None] * len(archs)
-                for i, part in enumerate(self._pool.map(_score_chunk, [(self.ctx, c) for c in chunks])):
+                for i, part in enumerate(
+                    self._pool.map(_score_chunk, [(self.ctx, c) for c in chunks])
+                ):
                     results[i::n] = part
             except BrokenProcessPool:
                 _drop_pool(self._pool)

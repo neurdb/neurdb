@@ -110,7 +110,9 @@ def search_and_train(
 
     # Step 1: pTProxy-scored evolutionary filtering
     t0 = time.time()
-    deadline = t0 + budget  # the planner estimates the search time; the deadline enforces it
+    deadline = (
+        t0 + budget
+    )  # the planner estimates the search time; the deadline enforces it
     filter_info = {"device": filter_device}
     if filter_device == "cpu":
         # on CPU workers; the filtering phase may take at most half of the budget
@@ -127,17 +129,30 @@ def search_and_train(
                 mutation_rate=0.3,
                 deadline=t0 + budget / 2,
             )
-            filter_info.update(workers=flt.workers, n_scored=flt.n_scored,
-                               n_failed=flt.n_failed, n_in_process=flt.n_in_process)
+            filter_info.update(
+                workers=flt.workers,
+                n_scored=flt.n_scored,
+                n_failed=flt.n_failed,
+                n_in_process=flt.n_in_process,
+            )
             if flt.n_failed:
-                log("ptnas filtering: architectures failed to score",
-                    n_failed=flt.n_failed, first_error=flt.first_error)
+                log(
+                    "ptnas filtering: architectures failed to score",
+                    n_failed=flt.n_failed,
+                    first_error=flt.first_error,
+                )
         ea_results.sort(key=lambda r: r[1], reverse=True)
-        selected = [(arch, score, "full", None) for arch, score in ea_results[: cfg["top_k"]]]
+        selected = [
+            (arch, score, "full", None) for arch, score in ea_results[: cfg["top_k"]]
+        ]
     else:
         # the original pTNAS filtering, on the search device
-        x_encoded = pf.prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256)
-        stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
+        x_encoded = pf.prepare_sample_batch_for_proxy(
+            table_data, space_name, sample_size=256
+        )
+        stype_encoder_dict = construct_stype_encoder_dict(
+            default_stype_encoder_cls_kwargs
+        )
         selected = pf.full_ea_selection(
             space_name=space_name,
             table_data=table_data,
@@ -158,8 +173,15 @@ def search_and_train(
     t0 = time.time()
     train_tf = table_data.train_tf.to(dev)
     val_tf = table_data.val_tf.to(dev)
-    if len(selected) == 1:  # tiny budget: nothing to halve, the proxy's pick is trained directly
-        best_arch, best_val, best_state, sh_epochs = list(selected[0][0]), float("nan"), None, 0
+    if (
+        len(selected) == 1
+    ):  # tiny budget: nothing to halve, the proxy's pick is trained directly
+        best_arch, best_val, best_state, sh_epochs = (
+            list(selected[0][0]),
+            float("nan"),
+            None,
+            0,
+        )
     else:
         best_arch, best_val, best_state, sh_epochs = pf.successive_halving(
             selected_models=selected,
@@ -187,7 +209,9 @@ def search_and_train(
         space_name=space_name,
         arch=best_arch,
         table_data=table_data,
-        stype_encoder_dict=construct_stype_encoder_dict(default_stype_encoder_cls_kwargs),
+        stype_encoder_dict=construct_stype_encoder_dict(
+            default_stype_encoder_cls_kwargs
+        ),
         dropout_prob=final_dropout,
         out_channels=1,
     )

@@ -109,7 +109,9 @@ class TabPFNPredictor:
         for i in range(0, X.shape[0], self.batch_size):
             xb = X[i : i + self.batch_size]
             if self.task_type == REGRESSION:
-                out.append(np.asarray(self._model.predict(xb, output_type=self.output_type)))
+                out.append(
+                    np.asarray(self._model.predict(xb, output_type=self.output_type))
+                )
             else:
                 out.append(np.asarray(self._model.predict_proba(xb))[:, 1])
         if not out:

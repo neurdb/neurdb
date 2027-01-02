@@ -16,21 +16,21 @@ import os
 import random
 import time
 from datetime import datetime
-from typing import List, Tuple, Dict
+from typing import Dict, List, Tuple
 
-from tqdm import tqdm
 import numpy as np
 import torch
-from torch.nn import L1Loss, BCEWithLogitsLoss
-from torch.utils.data import Subset
-from sklearn.metrics import mean_absolute_error, roc_auc_score
 import torch_frame.data
+from sklearn.metrics import mean_absolute_error, roc_auc_score
+from torch.nn import BCEWithLogitsLoss, L1Loss
+from torch.utils.data import Subset
+from tqdm import tqdm
 
 from .encoders import construct_stype_encoder_dict, default_stype_encoder_cls_kwargs
-from .table_data import TableData, TaskType
-from .search_space import PTNASMLP, PTNASResNet
 from .proxies.ptproxy import ptproxy_score
 from .search_algorithm import evolutionary_algorithm
+from .search_space import PTNASMLP, PTNASResNet
+from .table_data import TableData, TaskType
 
 device = torch.device("cpu")
 
@@ -90,7 +90,9 @@ DATASET_TIME_PROFILES = {
 
 def deactivate_dropout(net):
     for module in net.modules():
-        if isinstance(module, (torch.nn.Dropout, torch.nn.Dropout2d, torch.nn.Dropout3d)):
+        if isinstance(
+            module, (torch.nn.Dropout, torch.nn.Dropout2d, torch.nn.Dropout3d)
+        ):
             module.eval()
             for param in module.parameters():
                 param.requires_grad = False
@@ -101,7 +103,9 @@ def test(net, loader, early_stop=-1, is_regression=False):
     early_stop = early_stop if early_stop > 0 else len(loader.dataset)
     if not is_regression:
         net.eval()
-    for idx, batch in tqdm(enumerate(loader), total=len(loader), leave=False, desc="Testing", disable=True):
+    for idx, batch in tqdm(
+        enumerate(loader), total=len(loader), leave=False, desc="Testing", disable=True
+    ):
         with torch.no_grad():
             batch = batch.to(device)
             y = batch.y.float()
@@ -130,30 +134,39 @@ def get_num_cols(table_data):
     return sum(len(names) for names in table_data.col_names_dict.values())
 
 
-def build_model(space_name, arch, table_data, stype_encoder_dict, dropout_prob=0.2, out_channels=1,
-                device=None):
+def build_model(
+    space_name,
+    arch,
+    table_data,
+    stype_encoder_dict,
+    dropout_prob=0.2,
+    out_channels=1,
+    device=None,
+):
     # NeurDB: ``device`` overrides the module-level device (the CPU filtering workers)
     device = globals()["device"] if device is None else device
     num_cols = get_num_cols(table_data)
-    if space_name == 'mlp':
+    if space_name == "mlp":
         return PTNASMLP(
-            channels=num_cols, out_channels=out_channels,
+            channels=num_cols,
+            out_channels=out_channels,
             num_layers=len(arch) + 1,
             col_stats=table_data.col_stats,
             col_names_dict=table_data.col_names_dict,
             stype_encoder_dict=stype_encoder_dict,
             hidden_dims=arch,
-            normalization='layer_norm',
+            normalization="layer_norm",
             dropout_prob=dropout_prob,
         ).to(device)
     return PTNASResNet(
-        channels=num_cols, out_channels=out_channels,
+        channels=num_cols,
+        out_channels=out_channels,
         num_layers=len(arch),
         col_stats=table_data.col_stats,
         col_names_dict=table_data.col_names_dict,
         stype_encoder_dict=stype_encoder_dict,
         block_widths=arch,
-        normalization='layer_norm',
+        normalization="layer_norm",
         dropout_prob=dropout_prob,
     ).to(device)
 
@@ -260,40 +273,58 @@ def resolve_time_aware_search_hparams(
     return best_cfg
 
 
-def prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256, device=None):
+def prepare_sample_batch_for_proxy(
+    table_data, space_name, sample_size=256, device=None
+):
     # NeurDB: ``device`` overrides the module-level device (the CPU filtering phase)
     device = globals()["device"] if device is None else device
     print(f"\n🔍 Preparing sample batch for proxy evaluation...")
     sample_size = min(sample_size, len(table_data.train_tf))
     sample_indices = random.sample(range(len(table_data.train_tf)), sample_size)
     sample_subset = Subset(table_data.train_tf, sample_indices)
-    sample_loader = torch_frame.data.DataLoader(sample_subset, batch_size=min(4, sample_size), shuffle=False)
+    sample_loader = torch_frame.data.DataLoader(
+        sample_subset, batch_size=min(4, sample_size), shuffle=False
+    )
     batch = next(iter(sample_loader)).to(device)
 
     stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
     num_cols = get_num_cols(table_data)
 
-    if space_name == 'mlp':
+    if space_name == "mlp":
         temp_model = PTNASMLP(
-            channels=num_cols, out_channels=1, num_layers=2,
-            col_stats=table_data.col_stats, col_names_dict=table_data.col_names_dict,
-            stype_encoder_dict=stype_encoder_dict, hidden_dims=[num_cols],
-            normalization='layer_norm', dropout_prob=0.2,
+            channels=num_cols,
+            out_channels=1,
+            num_layers=2,
+            col_stats=table_data.col_stats,
+            col_names_dict=table_data.col_names_dict,
+            stype_encoder_dict=stype_encoder_dict,
+            hidden_dims=[num_cols],
+            normalization="layer_norm",
+            dropout_prob=0.2,
         ).to(device)
     else:
         temp_model = PTNASResNet(
-            channels=num_cols, out_channels=1, num_layers=2,
-            col_stats=table_data.col_stats, col_names_dict=table_data.col_names_dict,
-            stype_encoder_dict=stype_encoder_dict, block_widths=[num_cols, num_cols],
-            normalization='layer_norm', dropout_prob=0.2,
+            channels=num_cols,
+            out_channels=1,
+            num_layers=2,
+            col_stats=table_data.col_stats,
+            col_names_dict=table_data.col_names_dict,
+            stype_encoder_dict=stype_encoder_dict,
+            block_widths=[num_cols, num_cols],
+            normalization="layer_norm",
+            dropout_prob=0.2,
         ).to(device)
 
     with torch.no_grad():
         x_encoded, _ = temp_model.encoder(batch)
-        x_encoded = torch.mean(x_encoded, dim=1) if space_name == 'mlp' else x_encoded.view(x_encoded.size(0), -1)
+        x_encoded = (
+            torch.mean(x_encoded, dim=1)
+            if space_name == "mlp"
+            else x_encoded.view(x_encoded.size(0), -1)
+        )
 
     del temp_model
-    if str(device).startswith('cuda'):
+    if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
         torch.cuda.synchronize()
 
@@ -301,8 +332,15 @@ def prepare_sample_batch_for_proxy(table_data, space_name, sample_size=256, devi
     return x_encoded
 
 
-def create_evaluation_function(sample_batch_x, table_data, col_stats, col_names_dict,
-                                stype_encoder_dict, out_channels, space_name):
+def create_evaluation_function(
+    sample_batch_x,
+    table_data,
+    col_stats,
+    col_names_dict,
+    stype_encoder_dict,
+    out_channels,
+    space_name,
+):
     score_cache: Dict[Tuple[int, ...], float] = {}
 
     def evaluate_func(arch):
@@ -318,19 +356,24 @@ def create_evaluation_function(sample_batch_x, table_data, col_stats, col_names_
                 dropout_prob=0.2,
                 out_channels=out_channels,
             )
-            net_for_proxy = model.mlp if space_name == 'mlp' else model.backbone
+            net_for_proxy = model.mlp if space_name == "mlp" else model.backbone
 
             score, _ = ptproxy_score(
-                arch=net_for_proxy, batch_data=sample_batch_x, device=str(device),
-                use_wo_embedding=False, linearize_target=None,
-                epsilon=1e-5, weight_mode="traj_width", use_fp64=False,
+                arch=net_for_proxy,
+                batch_data=sample_batch_x,
+                device=str(device),
+                use_wo_embedding=False,
+                linearize_target=None,
+                epsilon=1e-5,
+                weight_mode="traj_width",
+                use_fp64=False,
             )
             del model
         except Exception as e:
             print(f"  ⚠️  Error on arch {arch}: {e}")
             score = -1e10
         finally:
-            if str(device).startswith('cuda'):
+            if str(device).startswith("cuda"):
                 torch.cuda.empty_cache()
                 torch.cuda.synchronize()
 
@@ -342,25 +385,30 @@ def create_evaluation_function(sample_batch_x, table_data, col_stats, col_names_
 
 
 def full_ea_selection(
-        space_name: str,
-        table_data,
-        sample_batch_x,
-        col_stats, col_names_dict, stype_encoder_dict,
-        out_channels: int,
-        top_k: int = 15,
-        population_size: int = 60,
-        generations: int = 15,
+    space_name: str,
+    table_data,
+    sample_batch_x,
+    col_stats,
+    col_names_dict,
+    stype_encoder_dict,
+    out_channels: int,
+    top_k: int = 15,
+    population_size: int = 60,
+    generations: int = 15,
 ) -> List[Tuple[List[int], float, str, float]]:
     """Single evolutionary search over full search space, return top_k candidates."""
     print(f"\n🎯 Full EA Selection (no grouping)")
     print(f"   population={population_size}, generations={generations}, top_k={top_k}")
 
-    model_class = PTNASMLP if space_name == 'mlp' else PTNASResNet
+    model_class = PTNASMLP if space_name == "mlp" else PTNASResNet
 
     evaluate_func = create_evaluation_function(
-        sample_batch_x=sample_batch_x, table_data=table_data,
-        col_stats=col_stats, col_names_dict=col_names_dict,
-        stype_encoder_dict=stype_encoder_dict, out_channels=out_channels,
+        sample_batch_x=sample_batch_x,
+        table_data=table_data,
+        col_stats=col_stats,
+        col_names_dict=col_names_dict,
+        stype_encoder_dict=stype_encoder_dict,
+        out_channels=out_channels,
         space_name=space_name,
     )
 
@@ -380,20 +428,31 @@ def full_ea_selection(
     for i, (arch, score) in enumerate(top_models):
         print(f"     {i+1}. {arch} (score: {score:.4f})")
 
-    if str(device).startswith('cuda'):
+    if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
     gc.collect()
 
     # Return in same format as ptnas.py: (arch, proxy_score, group, val_score)
-    return [(arch, score, 'full', None) for arch, score in top_models]
+    return [(arch, score, "full", None) for arch, score in top_models]
 
 
-def successive_halving(selected_models, space_name, table_data, is_regression,
-                       max_epochs=50, min_epochs=1, eta=3,
-                       train_batch_size=256, dropout_prob=0.2,
-                       train_lr=0.001, max_batches_per_epoch=20,
-                       early_stop_patience=10, deadline=None,
-                       train_tf=None, val_tf=None):
+def successive_halving(
+    selected_models,
+    space_name,
+    table_data,
+    is_regression,
+    max_epochs=50,
+    min_epochs=1,
+    eta=3,
+    train_batch_size=256,
+    dropout_prob=0.2,
+    train_lr=0.001,
+    max_batches_per_epoch=20,
+    early_stop_patience=10,
+    deadline=None,
+    train_tf=None,
+    val_tf=None,
+):
     # NeurDB: a candidate keeps its model on the device from round to round
     # (no copy to the CPU, no rebuild); an eliminated candidate is released,
     # and the device cache is emptied once, at the end. ``train_tf`` /
@@ -403,9 +462,15 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
     print(f"   Candidates: {len(selected_models)}")
 
     train_loader = torch_frame.data.DataLoader(
-        table_data.train_tf if train_tf is None else train_tf, batch_size=train_batch_size, shuffle=True)
+        table_data.train_tf if train_tf is None else train_tf,
+        batch_size=train_batch_size,
+        shuffle=True,
+    )
     val_loader = torch_frame.data.DataLoader(
-        table_data.val_tf if val_tf is None else val_tf, batch_size=train_batch_size, shuffle=False)
+        table_data.val_tf if val_tf is None else val_tf,
+        batch_size=train_batch_size,
+        shuffle=False,
+    )
 
     candidates = [
         {
@@ -426,9 +491,15 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
 
         out_of_time = False
         for i, candidate in enumerate(candidates):
-            if deadline is not None and time.time() >= deadline and (candidate_scores or candidate["trained_epochs"] > 0):
+            if (
+                deadline is not None
+                and time.time() >= deadline
+                and (candidate_scores or candidate["trained_epochs"] > 0)
+            ):
                 # budget spent: rank what has been evaluated (this round, plus the rest of the previous round)
-                candidate_scores += [c for c in candidates[i:] if c["trained_epochs"] > 0]
+                candidate_scores += [
+                    c for c in candidates[i:] if c["trained_epochs"] > 0
+                ]
                 out_of_time = True
                 break
             arch = candidate["arch"]
@@ -439,24 +510,34 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
                     space_name=space_name,
                     arch=arch,
                     table_data=table_data,
-                    stype_encoder_dict=construct_stype_encoder_dict(default_stype_encoder_cls_kwargs),
+                    stype_encoder_dict=construct_stype_encoder_dict(
+                        default_stype_encoder_cls_kwargs
+                    ),
                     dropout_prob=dropout_prob,
                     out_channels=1,
                 )
 
-            model, _ = train_model(model, train_loader, val_loader, is_regression,
-                                   num_epochs=current_epochs, lr=train_lr,
-                                   max_batches_per_epoch=max_batches_per_epoch,
-                                   early_stop_patience=early_stop_patience)
+            model, _ = train_model(
+                model,
+                train_loader,
+                val_loader,
+                is_regression,
+                num_epochs=current_epochs,
+                lr=train_lr,
+                max_batches_per_epoch=max_batches_per_epoch,
+                early_stop_patience=early_stop_patience,
+            )
             val_score = evaluate_model(model, val_loader, is_regression)[0]
-            candidate_scores.append({
-                "arch": arch,
-                "proxy_score": candidate["proxy_score"],
-                "group": candidate["group"],
-                "val_score": val_score,
-                "model": model,
-                "trained_epochs": candidate["trained_epochs"] + current_epochs,
-            })
+            candidate_scores.append(
+                {
+                    "arch": arch,
+                    "proxy_score": candidate["proxy_score"],
+                    "group": candidate["group"],
+                    "val_score": val_score,
+                    "model": model,
+                    "trained_epochs": candidate["trained_epochs"] + current_epochs,
+                }
+            )
 
         candidate_scores.sort(key=lambda x: x["val_score"], reverse=not is_regression)
         keep_count = max(1, math.ceil(len(candidates) / eta))
@@ -480,7 +561,7 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
     winner_epochs = winner["trained_epochs"]
     best_state = winner["model"].state_dict() if winner["model"] is not None else None
     del candidates, winner
-    if str(device).startswith('cuda'):
+    if str(device).startswith("cuda"):
         torch.cuda.empty_cache()
     print(
         f"   🏆 Best: {best_arch}, val={best_val_score:.4f}, "
@@ -489,8 +570,16 @@ def successive_halving(selected_models, space_name, table_data, is_regression,
     return best_arch, best_val_score, best_state, winner_epochs
 
 
-def train_model(model, train_loader, val_loader, is_regression,
-                num_epochs=200, lr=0.001, max_batches_per_epoch=20, early_stop_patience=10):
+def train_model(
+    model,
+    train_loader,
+    val_loader,
+    is_regression,
+    num_epochs=200,
+    lr=0.001,
+    max_batches_per_epoch=20,
+    early_stop_patience=10,
+):
     print(f"\n  Training: epochs={num_epochs}, lr={lr}")
     train_start = time.time()
 
@@ -499,7 +588,9 @@ def train_model(model, train_loader, val_loader, is_regression,
         deactivate_dropout(model)
     higher_is_better = not is_regression
 
-    optimizer = torch.optim.Adam(filter(lambda p: p.requires_grad, model.parameters()), lr=lr)
+    optimizer = torch.optim.Adam(
+        filter(lambda p: p.requires_grad, model.parameters()), lr=lr
+    )
     model.to(device)
     patience = 0
     best_val_metric = -math.inf if higher_is_better else math.inf
@@ -518,12 +609,25 @@ def train_model(model, train_loader, val_loader, is_regression,
             loss.backward()
             optimizer.step()
 
-        val_logits, _, val_pred_hat = test(model, val_loader, is_regression=is_regression)
+        val_logits, _, val_pred_hat = test(
+            model, val_loader, is_regression=is_regression
+        )
 
-        val_metric = (mean_absolute_error(val_logits, val_pred_hat) if is_regression
-                      else roc_auc_score(val_pred_hat, val_logits) if len(np.unique(val_pred_hat)) > 1 else 0.5)
+        val_metric = (
+            mean_absolute_error(val_logits, val_pred_hat)
+            if is_regression
+            else (
+                roc_auc_score(val_pred_hat, val_logits)
+                if len(np.unique(val_pred_hat)) > 1
+                else 0.5
+            )
+        )
 
-        improved = (val_metric > best_val_metric if higher_is_better else val_metric < best_val_metric)
+        improved = (
+            val_metric > best_val_metric
+            if higher_is_better
+            else val_metric < best_val_metric
+        )
         if improved:
             best_val_metric = val_metric
             best_model_state = copy.deepcopy(model.state_dict())
@@ -541,43 +645,51 @@ def train_model(model, train_loader, val_loader, is_regression,
         model.load_state_dict(best_model_state)
 
     train_time = time.time() - train_start
-    print(f"✅ Training completed! Best val: {best_val_metric:.6f}, time: {train_time:.2f}s")
+    print(
+        f"✅ Training completed! Best val: {best_val_metric:.6f}, time: {train_time:.2f}s"
+    )
     return model, train_time
 
 
 def evaluate_model(model, test_loader, is_regression):
     start_time = time.time()
-    test_logits, test_pred_hat, test_y = test(model, test_loader, is_regression=is_regression)
+    test_logits, test_pred_hat, test_y = test(
+        model, test_loader, is_regression=is_regression
+    )
     inference_time = time.time() - start_time
 
     if is_regression:
         metric = mean_absolute_error(test_y, test_logits)
     else:
-        metric = roc_auc_score(test_y, test_pred_hat) if len(np.unique(test_y)) > 1 else 0.5
+        metric = (
+            roc_auc_score(test_y, test_pred_hat) if len(np.unique(test_y)) > 1 else 0.5
+        )
     return metric, inference_time
 
 
 def main():
-    parser = argparse.ArgumentParser(description='pTNAS-Full')
-    parser.add_argument('--data_dir', type=str, required=True)
-    parser.add_argument('--space_name', type=str, required=True, choices=['mlp', 'resnet'])
-    parser.add_argument('--output_csv', type=str, required=True)
-    parser.add_argument('--device', type=str, default='cuda:0')
-    parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--population', type=int, default=60)
-    parser.add_argument('--generations', type=int, default=15)
-    parser.add_argument('--top_k', type=int, default=15)
-    parser.add_argument('--given_time_budget', type=float, default=None)
-    parser.add_argument('--mk_ratio', type=float, default=60.0)
-    parser.add_argument('--sh_min_epochs', type=int, default=1)
-    parser.add_argument('--sh_max_epochs', type=int, default=50)
-    parser.add_argument('--eta', type=int, default=3)
-    parser.add_argument('--final_epochs', type=int, default=200)
-    parser.add_argument('--final_lr', type=float, default=0.001)
-    parser.add_argument('--final_batch_size', type=int, default=256)
-    parser.add_argument('--final_dropout', type=float, default=0.2)
-    parser.add_argument('--final_max_batches', type=int, default=20)
-    parser.add_argument('--final_early_stop', type=int, default=10)
+    parser = argparse.ArgumentParser(description="pTNAS-Full")
+    parser.add_argument("--data_dir", type=str, required=True)
+    parser.add_argument(
+        "--space_name", type=str, required=True, choices=["mlp", "resnet"]
+    )
+    parser.add_argument("--output_csv", type=str, required=True)
+    parser.add_argument("--device", type=str, default="cuda:0")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--population", type=int, default=60)
+    parser.add_argument("--generations", type=int, default=15)
+    parser.add_argument("--top_k", type=int, default=15)
+    parser.add_argument("--given_time_budget", type=float, default=None)
+    parser.add_argument("--mk_ratio", type=float, default=60.0)
+    parser.add_argument("--sh_min_epochs", type=int, default=1)
+    parser.add_argument("--sh_max_epochs", type=int, default=50)
+    parser.add_argument("--eta", type=int, default=3)
+    parser.add_argument("--final_epochs", type=int, default=200)
+    parser.add_argument("--final_lr", type=float, default=0.001)
+    parser.add_argument("--final_batch_size", type=int, default=256)
+    parser.add_argument("--final_dropout", type=float, default=0.2)
+    parser.add_argument("--final_max_batches", type=int, default=20)
+    parser.add_argument("--final_early_stop", type=int, default=10)
     args = parser.parse_args()
 
     global device
@@ -600,7 +712,9 @@ def main():
         args.top_k = time_aware_cfg["top_k"]
 
     print("=" * 80)
-    print(f"🧬 pTNAS-Full: Single EA (pop={args.population}, gen={args.generations}, top_k={args.top_k})")
+    print(
+        f"🧬 pTNAS-Full: Single EA (pop={args.population}, gen={args.generations}, top_k={args.top_k})"
+    )
     print("=" * 80)
     print(f"Data: {args.data_dir}")
     print(f"Space: {args.space_name}, Device: {args.device}")
@@ -634,7 +748,9 @@ def main():
     is_regression = table_data.task_type == TaskType.REGRESSION
     print(f"Task type: {table_data.task_type}")
 
-    x_encoded = prepare_sample_batch_for_proxy(table_data, args.space_name, sample_size=256)
+    x_encoded = prepare_sample_batch_for_proxy(
+        table_data, args.space_name, sample_size=256
+    )
     stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
 
     # Step 1: Full evolutionary selection
@@ -681,9 +797,9 @@ def main():
     num_cols = get_num_cols(table_data)
     stype_encoder_dict = construct_stype_encoder_dict(default_stype_encoder_cls_kwargs)
 
-    if args.space_name == 'mlp':
+    if args.space_name == "mlp":
         final_model = build_model(
-            space_name='mlp',
+            space_name="mlp",
             arch=best_arch,
             table_data=table_data,
             stype_encoder_dict=stype_encoder_dict,
@@ -692,7 +808,7 @@ def main():
         )
     else:
         final_model = build_model(
-            space_name='resnet',
+            space_name="resnet",
             arch=best_arch,
             table_data=table_data,
             stype_encoder_dict=stype_encoder_dict,
@@ -706,16 +822,25 @@ def main():
     if best_state_dict is not None:
         final_model.load_state_dict(best_state_dict)
 
-    train_loader = torch_frame.data.DataLoader(table_data.train_tf, batch_size=args.final_batch_size, shuffle=True)
-    val_loader = torch_frame.data.DataLoader(table_data.val_tf, batch_size=args.final_batch_size, shuffle=False)
-    test_loader = torch_frame.data.DataLoader(table_data.test_tf, batch_size=256, shuffle=False)
+    train_loader = torch_frame.data.DataLoader(
+        table_data.train_tf, batch_size=args.final_batch_size, shuffle=True
+    )
+    val_loader = torch_frame.data.DataLoader(
+        table_data.val_tf, batch_size=args.final_batch_size, shuffle=False
+    )
+    test_loader = torch_frame.data.DataLoader(
+        table_data.test_tf, batch_size=256, shuffle=False
+    )
 
     extra_final_epochs = max(0, args.final_epochs - sh_trained_epochs)
     print(f"   Warm-starting from SH checkpoint trained for {sh_trained_epochs} epochs")
     print(f"   Additional final-training epochs: {extra_final_epochs}")
     if extra_final_epochs > 0:
         final_model, train_time = train_model(
-            final_model, train_loader, val_loader, is_regression,
+            final_model,
+            train_loader,
+            val_loader,
+            is_regression,
             num_epochs=extra_final_epochs,
             lr=args.final_lr,
             max_batches_per_epoch=args.final_max_batches,
@@ -727,7 +852,9 @@ def main():
 
     # Step 4: Test
     print(f"\n🧪 Step 4: Testing")
-    test_metric, inference_time = evaluate_model(final_model, test_loader, is_regression)
+    test_metric, inference_time = evaluate_model(
+        final_model, test_loader, is_regression
+    )
     print(f"✅ Test metric: {test_metric:.4f}, inference: {inference_time:.2f}s")
 
     total_time = selection_time + sh_time + train_time + inference_time
@@ -735,25 +862,25 @@ def main():
     # Save CSV
     csv_exists = os.path.exists(args.output_csv)
     result_row = {
-        'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-        'dataset': os.path.basename(args.data_dir),
-        'architecture': args.space_name,
-        'selection_time_seconds': selection_time,
-        'sh_time_seconds': sh_time,
-        'final_train_time_seconds': train_time,
-        'inference_time_seconds': inference_time,
-        'total_time_seconds': total_time,
-        'best_val_metric': best_val_score,
-        'final_test_metric': test_metric,
-        'best_params': str(best_arch),
-        'metric': 'mae' if is_regression else 'roc_auc',
-        'ea_population': args.population,
-        'ea_generations': args.generations,
-        'top_k': args.top_k,
-        'winner_sh_epochs': sh_trained_epochs,
-        'final_extra_epochs': extra_final_epochs,
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "dataset": os.path.basename(args.data_dir),
+        "architecture": args.space_name,
+        "selection_time_seconds": selection_time,
+        "sh_time_seconds": sh_time,
+        "final_train_time_seconds": train_time,
+        "inference_time_seconds": inference_time,
+        "total_time_seconds": total_time,
+        "best_val_metric": best_val_score,
+        "final_test_metric": test_metric,
+        "best_params": str(best_arch),
+        "metric": "mae" if is_regression else "roc_auc",
+        "ea_population": args.population,
+        "ea_generations": args.generations,
+        "top_k": args.top_k,
+        "winner_sh_epochs": sh_trained_epochs,
+        "final_extra_epochs": extra_final_epochs,
     }
-    with open(args.output_csv, 'a', newline='') as f:
+    with open(args.output_csv, "a", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=result_row.keys())
         if not csv_exists:
             writer.writeheader()

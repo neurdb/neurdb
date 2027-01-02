@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import torch
+import torch_frame
 from torch import Tensor
 from torch.nn import (
     BatchNorm1d,
@@ -13,8 +14,6 @@ from torch.nn import (
     ReLU,
     Sequential,
 )
-
-import torch_frame
 from torch_frame import TensorFrame, stype
 from torch_frame.data.stats import StatType
 from torch_frame.nn.encoder.stype_encoder import (
@@ -23,14 +22,15 @@ from torch_frame.nn.encoder.stype_encoder import (
     StypeEncoder,
 )
 from torch_frame.nn.encoder.stypewise_encoder import StypeWiseFeatureEncoder
+
 from .base import BaseSearchSpace
 
 
 class PTNASMLP(Module, BaseSearchSpace):
     r"""Modified From  torch_frame.nn.models.mlp
-        hidden_dims (list[int] | None): pTnas provided:Per-layer hidden sizes for the MLP.
-            If provided, it must have length == num_layers - 1.
-            If None, uses uniform `channels` per hidden layer (original behavior).
+    hidden_dims (list[int] | None): pTnas provided:Per-layer hidden sizes for the MLP.
+        If provided, it must have length == num_layers - 1.
+        If None, uses uniform `channels` per hidden layer (original behavior).
     """
 
     blocks_choices = [2, 3]
@@ -44,17 +44,16 @@ class PTNASMLP(Module, BaseSearchSpace):
     space_channels = channel_choices_large
 
     def __init__(
-            self,
-            channels: int,
-            out_channels: int,
-            num_layers: int,
-            col_stats: dict[str, dict[StatType, Any]],
-            col_names_dict: dict[torch_frame.stype, list[str]],
-            stype_encoder_dict: dict[torch_frame.stype, StypeEncoder]
-                                | None = None,
-            normalization: str | None = "layer_norm",
-            dropout_prob: float = 0.2,
-            hidden_dims: list[int] | None = None,
+        self,
+        channels: int,
+        out_channels: int,
+        num_layers: int,
+        col_stats: dict[str, dict[StatType, Any]],
+        col_names_dict: dict[torch_frame.stype, list[str]],
+        stype_encoder_dict: dict[torch_frame.stype, StypeEncoder] | None = None,
+        normalization: str | None = "layer_norm",
+        dropout_prob: float = 0.2,
+        hidden_dims: list[int] | None = None,
     ) -> None:
         super().__init__()
 
@@ -102,7 +101,7 @@ class PTNASMLP(Module, BaseSearchSpace):
     def reset_parameters(self) -> None:
         self.encoder.reset_parameters()
         for param in self.mlp:
-            if hasattr(param, 'reset_parameters'):
+            if hasattr(param, "reset_parameters"):
                 param.reset_parameters()
 
     def forward(self, tf: TensorFrame) -> Tensor:
@@ -139,8 +138,9 @@ class PTNASMLP(Module, BaseSearchSpace):
         return n
 
     @staticmethod
-    def estimate_capacity_static(hidden_dims: list[int], in_channels: int = 1,
-                                 out_channels: int = 1) -> int:
+    def estimate_capacity_static(
+        hidden_dims: list[int], in_channels: int = 1, out_channels: int = 1
+    ) -> int:
         """Estimate MLP head capacity without constructing the full model.
 
         Args:
@@ -157,7 +157,9 @@ class PTNASMLP(Module, BaseSearchSpace):
         return n
 
     @staticmethod
-    def mutate_architecture(architecture: list[int], mutation_rate: float = 0.3) -> list[int]:
+    def mutate_architecture(
+        architecture: list[int], mutation_rate: float = 0.3
+    ) -> list[int]:
         """
         Mutate an architecture via one of:
         1. change_width
@@ -202,7 +204,9 @@ class PTNASMLP(Module, BaseSearchSpace):
         return mutated
 
     @staticmethod
-    def crossover_architectures(parent1: list[int], parent2: list[int]) -> tuple[list[int], list[int]]:
+    def crossover_architectures(
+        parent1: list[int], parent2: list[int]
+    ) -> tuple[list[int], list[int]]:
         """
         Crossover two architectures to create two children
 
@@ -229,7 +233,9 @@ class PTNASMLP(Module, BaseSearchSpace):
         if len(parent1) != len(parent2):
             target_lengths = [len(parent1), len(parent2)]
             random.shuffle(target_lengths)
-            return build_mixed_child(target_lengths[0]), build_mixed_child(target_lengths[1])
+            return build_mixed_child(target_lengths[0]), build_mixed_child(
+                target_lengths[1]
+            )
 
         # Single-point crossover
         if len(parent1) <= 1:
@@ -240,4 +246,3 @@ class PTNASMLP(Module, BaseSearchSpace):
         child2 = parent2[:crossover_point] + parent1[crossover_point:]
 
         return child1, child2
-

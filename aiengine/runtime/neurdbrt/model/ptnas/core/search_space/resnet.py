@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import math
-from typing import Any
 from itertools import chain
+from typing import Any
 
+import torch_frame
 from torch import Tensor
 from torch.nn import (
     BatchNorm1d,
@@ -14,8 +15,6 @@ from torch.nn import (
     ReLU,
     Sequential,
 )
-
-import torch_frame
 from torch_frame import TensorFrame, stype
 from torch_frame.data.stats import StatType
 from torch_frame.nn.encoder.stype_encoder import (
@@ -24,6 +23,7 @@ from torch_frame.nn.encoder.stype_encoder import (
     StypeEncoder,
 )
 from torch_frame.nn.encoder.stypewise_encoder import StypeWiseFeatureEncoder
+
 from .base import BaseSearchSpace
 
 
@@ -41,11 +41,11 @@ class FCResidualBlock(Module):
     """
 
     def __init__(
-            self,
-            in_channels: int,
-            out_channels: int,
-            normalization: str | None = "layer_norm",
-            dropout_prob: float = 0.0,
+        self,
+        in_channels: int,
+        out_channels: int,
+        normalization: str | None = "layer_norm",
+        dropout_prob: float = 0.0,
     ) -> None:
         super().__init__()
         self.lin1 = Linear(in_channels, out_channels)
@@ -101,9 +101,10 @@ class FCResidualBlock(Module):
 
 class PTNASResNet(Module, BaseSearchSpace):
     r"""pTnas:  Modified from from torch_frame.nn.models.resnet
-        block_widths (list[int] | None):each residual block width，
-        length must == num_layers. if it == None，then use `channels`。
+    block_widths (list[int] | None):each residual block width，
+    length must == num_layers. if it == None，then use `channels`。
     """
+
     blocks_choices = [2, 3]
     channel_choices = [64, 128, 256]
 
@@ -120,18 +121,16 @@ class PTNASResNet(Module, BaseSearchSpace):
     space_channels = channel_choices_xlarge
 
     def __init__(
-            self,
-            channels: int,
-            out_channels: int,
-            num_layers: int,
-            col_stats: dict[str, dict[StatType, Any]],
-            col_names_dict: dict[torch_frame.stype, list[str]],
-            stype_encoder_dict: dict[torch_frame.stype, StypeEncoder]
-                                | None = None,
-            normalization: str | None = "layer_norm",
-            dropout_prob: float = 0.2,
-
-            block_widths: list[int] | None = None,  # ← pTnas added
+        self,
+        channels: int,
+        out_channels: int,
+        num_layers: int,
+        col_stats: dict[str, dict[StatType, Any]],
+        col_names_dict: dict[torch_frame.stype, list[str]],
+        stype_encoder_dict: dict[torch_frame.stype, StypeEncoder] | None = None,
+        normalization: str | None = "layer_norm",
+        dropout_prob: float = 0.2,
+        block_widths: list[int] | None = None,  # ← pTnas added
     ) -> None:
         super().__init__()
 
@@ -148,8 +147,7 @@ class PTNASResNet(Module, BaseSearchSpace):
             stype_encoder_dict=stype_encoder_dict,
         )
 
-        num_cols = sum(
-            [len(col_names) for col_names in col_names_dict.values()])
+        num_cols = sum([len(col_names) for col_names in col_names_dict.values()])
         in_channels = channels * num_cols
 
         # ===== pTnas =====
@@ -169,11 +167,14 @@ class PTNASResNet(Module, BaseSearchSpace):
         blocks = []
         cur_in = in_channels
         for out_dim in widths:
-            blocks.append(FCResidualBlock(
-                cur_in, out_dim,
-                normalization=normalization,
-                dropout_prob=dropout_prob,
-            ))
+            blocks.append(
+                FCResidualBlock(
+                    cur_in,
+                    out_dim,
+                    normalization=normalization,
+                    dropout_prob=dropout_prob,
+                )
+            )
             cur_in = out_dim
         self.backbone = Sequential(*blocks)
 
@@ -215,7 +216,7 @@ class PTNASResNet(Module, BaseSearchSpace):
         return out
 
     def forward_wo_embedding(self, x: Tensor) -> Tensor:
-        """ pTnas
+        """pTnas
         x: [B, self.pre_backbone_dim]，this is dimension after encoder+flatten
         return: [B, out_channels]
         """
@@ -233,8 +234,9 @@ class PTNASResNet(Module, BaseSearchSpace):
         return n
 
     @staticmethod
-    def estimate_capacity_static(block_widths: list[int], in_channels: int = 1,
-                                 out_channels: int = 1) -> int:
+    def estimate_capacity_static(
+        block_widths: list[int], in_channels: int = 1, out_channels: int = 1
+    ) -> int:
         """Estimate ResNet backbone+decoder capacity without constructing the full model.
 
         Args:
@@ -246,17 +248,19 @@ class PTNASResNet(Module, BaseSearchSpace):
         cur_in = in_channels
         for out_dim in block_widths:
             # FCResidualBlock: lin1 + lin2 + optional shortcut
-            n += cur_in * out_dim + out_dim      # lin1
-            n += out_dim * out_dim + out_dim      # lin2
+            n += cur_in * out_dim + out_dim  # lin1
+            n += out_dim * out_dim + out_dim  # lin2
             if cur_in != out_dim:
-                n += cur_in * out_dim + out_dim   # shortcut
+                n += cur_in * out_dim + out_dim  # shortcut
             cur_in = out_dim
         # decoder: Linear(channels -> out_channels)
         n += cur_in * out_channels + out_channels
         return n
 
     @staticmethod
-    def mutate_architecture(architecture: list[int], mutation_rate: float = 0.3) -> list[int]:
+    def mutate_architecture(
+        architecture: list[int], mutation_rate: float = 0.3
+    ) -> list[int]:
         """
         Mutate an architecture via one of:
         1. change_width
@@ -301,7 +305,9 @@ class PTNASResNet(Module, BaseSearchSpace):
         return mutated
 
     @staticmethod
-    def crossover_architectures(parent1: list[int], parent2: list[int]) -> tuple[list[int], list[int]]:
+    def crossover_architectures(
+        parent1: list[int], parent2: list[int]
+    ) -> tuple[list[int], list[int]]:
         """
         Crossover two architectures to create two children
 
@@ -328,7 +334,9 @@ class PTNASResNet(Module, BaseSearchSpace):
         if len(parent1) != len(parent2):
             target_lengths = [len(parent1), len(parent2)]
             random.shuffle(target_lengths)
-            return build_mixed_child(target_lengths[0]), build_mixed_child(target_lengths[1])
+            return build_mixed_child(target_lengths[0]), build_mixed_child(
+                target_lengths[1]
+            )
 
         # Single-point crossover
         if len(parent1) <= 1:

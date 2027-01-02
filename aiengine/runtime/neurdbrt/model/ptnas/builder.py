@@ -173,16 +173,27 @@ class PTNASModelBuilder(BuilderBase):
         async for batch in data_loader:
             batch_idx += 1
             feat_df = pd.DataFrame(batch["value"], columns=feature_names)
-            preds = np.asarray(stateful.predict_batch(feat_df), dtype=float).ravel().tolist()
+            preds = (
+                np.asarray(stateful.predict_batch(feat_df), dtype=float)
+                .ravel()
+                .tolist()
+            )
             all_preds.append(preds)
             n_rows += len(preds)
             asyncio.create_task(
-                WebsocketSender.send(InferenceResultResponse(session_id, [preds]).to_json())
+                WebsocketSender.send(
+                    InferenceResultResponse(session_id, [preds]).to_json()
+                )
             )
             if batch_idx + 1 == inf_batch_num:
                 break
 
         elapsed = time.time() - start
-        log.info("inference end", batches=batch_idx + 1, n=n_rows, elapsed_s=round(elapsed, 2))
+        log.info(
+            "inference end",
+            batches=batch_idx + 1,
+            n=n_rows,
+            elapsed_s=round(elapsed, 2),
+        )
         record_stage("ptnas", "inference", n=n_rows, total_s=elapsed)
         return all_preds
