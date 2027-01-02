@@ -3623,6 +3623,27 @@ neurqo_plan_execution(Query* q, const char* query_string,
 }
 
 //The interface
+/*
+ * When set, the statement's final output (what doQSparse would send to the
+ * client) is written into this CREATE TABLE AS target instead.  Intermediate
+ * split results keep their own temp tables.  Set only by doQSparseInto.
+ */
+static IntoClause* neurqo_final_into = NULL;
+
+void doQSparseInto(const char* query_string, CommandTag commandTag, Node* pstmt, Query* querytree, IntoClause* into, QueryCompletion* completionTag)
+{
+	neurqo_final_into = into;
+	PG_TRY();
+	{
+		doQSparse(query_string, commandTag, pstmt, querytree, completionTag);
+	}
+	PG_FINALLY();
+	{
+		neurqo_final_into = NULL;
+	}
+	PG_END_TRY();
+}
+
 void doQSparse(const char* query_string, CommandTag commandTag, Node* pstmt, Query* querytree, QueryCompletion* completionTag)
 {
 	double started_ms = neurqo_now_ms();
@@ -4407,7 +4428,12 @@ static List* QSExecutor(const char* query_string, CommandTag commandTag, Node* p
 	PortalStart(portal, NULL, 0, InvalidSnapshot);
 	format = 0;
 	PortalSetResultFormat(portal, 1, &format);
-	if (dest == DestRemote)
+	if (dest == DestRemote && neurqo_final_into != NULL)
+	{
+		/* CREATE TABLE AS: the final result goes into the CTAS target */
+		receiver = CreateIntoRelDestReceiver(neurqo_final_into);
+	}
+	else if (dest == DestRemote)
 	{
 		receiver = CreateDestReceiver(dest);
 		SetRemoteDestReceiverParams(receiver, portal);

@@ -126,5 +126,10 @@ typedef struct
 } DR_intorel;
 
 void doQSparse(const char* query_string, CommandTag commandTag, Node* pstmt, Query* querytree, QueryCompletion* completionTag);
+/*
+ * doQSparse for the SELECT of a CREATE TABLE AS: the final result goes into
+ * the table described by `into` instead of to the client.
+ */
+void doQSparseInto(const char* query_string, CommandTag commandTag, Node* pstmt, Query* querytree, IntoClause* into, QueryCompletion* completionTag);
 
 #endif

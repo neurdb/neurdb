@@ -12,6 +12,9 @@ extern PGDLLIMPORT int NrTaskEpoch;
 extern PGDLLIMPORT int NrTaskMaxFeatures;
 extern PGDLLIMPORT int NrTaskNumBatches;
 
+/* model-search time budget (seconds) for search-based PREDICT models */
+extern PGDLLIMPORT double NrSearchBudget;
+
 /* PREDICT operator cost-model parameters (see cost_neurdbpredict) */
 extern PGDLLIMPORT double NrPredictStartupCost;
 extern PGDLLIMPORT double NrPredictTupleCost;

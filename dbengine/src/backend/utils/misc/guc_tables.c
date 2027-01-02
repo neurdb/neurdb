@@ -3755,6 +3755,18 @@ struct config_int ConfigureNamesInt[] =
 struct config_real ConfigureNamesReal[] =
 {
 	{
+		{"nr_search_budget", PGC_USERSET, NEURDB_RUNTIME_OPTIONS,
+			gettext_noop("Sets the model-search time budget, in seconds, for "
+						 "search-based PREDICT models (e.g. ptnas)."),
+			gettext_noop("0 lets the AI engine use the model's default budget."),
+			GUC_EXPLAIN
+		},
+		&NrSearchBudget,
+		0.0, 0.0, DBL_MAX,
+		NULL, NULL, NULL
+	},
+
+	{
 		{"nr_predict_startup_cost", PGC_USERSET, QUERY_TUNING_COST,
 			gettext_noop("Sets the planner's estimate of the one-time cost of "
 						 "starting a PREDICT operator (AI engine session and "
@@ -4095,7 +4107,7 @@ struct config_string ConfigureNamesString[] =
 			NULL,
 		},
 		&NrModelName,
-		"armnet",
+		"ptnas",
 		NULL, NULL, NULL
 	},
 

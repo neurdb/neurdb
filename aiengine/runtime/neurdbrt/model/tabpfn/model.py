@@ -15,6 +15,7 @@ environments without them (the call sites raise a clear error instead).
 
 from __future__ import annotations
 
+import os
 from typing import List, Optional, Sequence
 
 import numpy as np
@@ -57,6 +58,9 @@ class TabPFNPredictor:
         self.max_train_samples = max_train_samples
         self.batch_size = batch_size
         self.random_state = random_state
+        # Point estimate for regression: TabPFN's default is the posterior mean;
+        # "median" minimizes MAE. Set via NEURDB_TABPFN_OUTPUT (mean|median).
+        self.output_type = os.environ.get("NEURDB_TABPFN_OUTPUT", "mean")
         self._model = None
 
     def _build(self):
@@ -69,6 +73,15 @@ class TabPFNPredictor:
             ) from e
 
         kwargs = {"device": self.device}
+        # NEURDB_TABPFN_PRECISION=float32 disables mixed precision.  With the
+        # default ("auto", fp16 autocast on GPU) a row's prediction depends
+        # slightly on the other rows of its batch, so filtering the rows to
+        # predict (PREDICT pushdown) would perturb the predictions.
+        prec = os.environ.get("NEURDB_TABPFN_PRECISION", "auto")
+        if prec != "auto":
+            import torch
+
+            kwargs["inference_precision"] = getattr(torch, prec)
         if self.model_path:
             kwargs["model_path"] = self.model_path
         if self.categorical_indices:
@@ -96,7 +109,9 @@ class TabPFNPredictor:
         for i in range(0, X.shape[0], self.batch_size):
             xb = X[i : i + self.batch_size]
             if self.task_type == REGRESSION:
-                out.append(np.asarray(self._model.predict(xb)))
+                out.append(
+                    np.asarray(self._model.predict(xb, output_type=self.output_type))
+                )
             else:
                 out.append(np.asarray(self._model.predict_proba(xb))[:, 1])
         if not out:

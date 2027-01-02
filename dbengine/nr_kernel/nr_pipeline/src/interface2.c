@@ -24,6 +24,7 @@
 #include <utils/memutils.h>
 
 #include <neurdb/predict.h>
+#include <neurdb/guc.h>
 
 #include <math.h>
 
@@ -53,6 +54,13 @@ void _PG_init(void);
  */
 static int nr_engine_pin = -1;
 
+/*
+ * nr_pipeline.infer_batches: number of batches the inference scan sends, when
+ * it differs from the training scan (a qual pushed below PREDICT filters only
+ * the rows to predict).  0 (default) means the same as nr_task_num_batches.
+ */
+static int nr_infer_batches = 0;
+
 void
 _PG_init(void)
 {
@@ -62,6 +70,15 @@ _PG_init(void)
 							NULL,
 							&nr_engine_pin,
 							-1, -1, INT_MAX,
+							PGC_USERSET,
+							0,
+							NULL, NULL, NULL);
+	DefineCustomIntVariable("nr_pipeline.infer_batches",
+							"Number of batches sent by the inference scan of a "
+							"PREDICT (0 = same as nr_task_num_batches).",
+							NULL,
+							&nr_infer_batches,
+							0, 0, INT_MAX,
 							PGC_USERSET,
 							0,
 							NULL, NULL, NULL);
@@ -79,8 +96,8 @@ PG_FUNCTION_INFO_V1(nr_pipeline_close);
 static void pipeline_close();
 
 /* forward declarations (used by send_inference_task before their definitions) */
-static bool _is_tabpfn(const char *model_name);
-static char *_build_col_types(TupleDesc tupdesc, int n_features);
+static bool _is_typed_inprocess_model(const char *model_name);
+static char *_build_col_types(TupleDesc tupdesc, const int *attnums, int n_features);
 
 
 static PipelineSession PIPELINE_SESSION;
@@ -546,7 +563,7 @@ send_inference_task(NrWebsocket *ws, const PipelineSession *session, int model_i
         it,
         session->model_name,
         session->batch_size,
-        session->n_batches,
+        nr_infer_batches > 0 ? nr_infer_batches : session->n_batches,
         "metrics",
         80,
         session->nfeat,
@@ -556,8 +573,9 @@ send_inference_task(NrWebsocket *ws, const PipelineSession *session, int model_i
         char_array2str(session->feature_names, session->n_features),
         session->target
     );
-    if (_is_tabpfn(session->model_name)) {
-        char *ct = _build_col_types(session->tupdesc, session->n_features);
+    if (_is_typed_inprocess_model(session->model_name)) {
+        char *ct = _build_col_types(session->tupdesc, session->feature_attnums,
+                                    session->n_features);
         it->colTypes = strdup(ct);
         pfree(ct);
     }
@@ -829,9 +847,17 @@ static void build_libsvm_data(
     pfree(row_data.data);
 }
 
+/*
+ * Typed, in-process engine models: they receive the typed (TAB-separated)
+ * payload and keep their fitted state in the engine's process-local session
+ * store instead of the model tables.  Both physical implementations of the
+ * PREDICT operator belong here: the in-context foundation model (tabpfn) and
+ * the budgeted architecture search (ptnas).
+ */
 static bool
-_is_tabpfn(const char *model_name) {
-    return model_name && strcmp(model_name, "tabpfn") == 0;
+_is_typed_inprocess_model(const char *model_name) {
+    return model_name &&
+           (strcmp(model_name, "tabpfn") == 0 || strcmp(model_name, "ptnas") == 0);
 }
 
 /* Replace framing chars inside a field so the tab/newline layout survives. */
@@ -848,7 +874,7 @@ _sanitize_field(char *s) {
  * Typed payload for in-context, type-aware models (e.g. tabpfn).
  *
  * One row per tuple, fields TAB-separated, label first then the features in
- * column order. Each value is the type's canonical text (via SPI_getvalue /
+ * TRAIN ON order (attnums[i] is the input attribute of feature i). Each value is the type's canonical text (via SPI_getvalue /
  * the type output function) so numbers, timestamps and text all survive
  * losslessly; a SQL NULL becomes an empty field. This is the dual of
  * build_libsvm_data, which forces everything to dense integers/floats and
@@ -858,6 +884,7 @@ static void
 build_typed_data(
     SPITupleTable *tuptable,
     TupleDesc tupdesc,
+    const int *attnums,
     int n_features,
     StringInfo out,
     bool has_label,
@@ -879,7 +906,7 @@ build_typed_data(
         // features
         for (int col = 0; col < n_features; col++) {
             appendStringInfoChar(&row, '\t');
-            char *v = SPI_getvalue(tuptable->vals[i], tupdesc, col + 1);
+            char *v = SPI_getvalue(tuptable->vals[i], tupdesc, attnums[col]);
             if (v) {
                 _sanitize_field(v);
                 appendStringInfoString(&row, v);
@@ -893,21 +920,21 @@ build_typed_data(
 }
 
 /*
- * Comma-separated Postgres type names for the first n_features columns (the
- * feature columns, same positional convention as build_*_data). Sent in the
+ * Comma-separated Postgres type names of the feature columns (attnums, in
+ * TRAIN ON order, as in build_typed_data). Sent in the
  * task spec so the engine can derive type-aware stype hints (e.g. timestamp)
  * that it cannot recover from the stringified values alone. Returns palloc'd
  * memory.
  */
 static char *
-_build_col_types(TupleDesc tupdesc, int n_features) {
+_build_col_types(TupleDesc tupdesc, const int *attnums, int n_features) {
     StringInfoData s;
     initStringInfo(&s);
     for (int col = 0; col < n_features; col++) {
         if (col > 0) {
             appendStringInfoChar(&s, ',');
         }
-        Oid t = SPI_gettypeid(tupdesc, col + 1);
+        Oid t = SPI_gettypeid(tupdesc, attnums[col]);
         char *name = format_type_be(t);
         appendStringInfoString(&s, name);
         pfree(name);
@@ -1010,10 +1037,11 @@ build_batch_payload(PipelineSession *session,
 					bool has_label) {
 	int label_col = has_label ? session->label_col_id : 0;
 
-	if (_is_tabpfn(session->model_name)) {
+	if (_is_typed_inprocess_model(session->model_name)) {
 		build_typed_data(
 			fake_table,
 			session->tupdesc,
+			session->feature_attnums,
 			session->n_features,
 			payload,
 			has_label,
@@ -1213,6 +1241,40 @@ run_infer_batch(PipelineSession *session, bool flush) {
 	return result_copy;
 }
 
+/*
+ * Attribute number of each TRAIN ON column in the input tupdesc, matched by
+ * exact name, so the typed payload sends the named columns whatever their
+ * position in the FROM subquery. If any name is missing (e.g. ON * expands
+ * the base table's columns but the subquery projects others), fall back to
+ * the old positional rule (feature i = attribute i+1) for all of them.
+ * Allocated in TopMemoryContext; freed by pipeline_close.
+ */
+static int *
+_feature_attnums(TupleDesc tupdesc, char **feature_names, int n_features) {
+	int *attnums = MemoryContextAlloc(TopMemoryContext, sizeof(int) * Max(n_features, 1));
+	bool all_found = true;
+
+	for (int f = 0; f < n_features && all_found; f++) {
+		attnums[f] = -1;
+		for (int i = 0; i < tupdesc->natts; i++) {
+			Form_pg_attribute attr = TupleDescAttr(tupdesc, i);
+			if (!attr->attisdropped && strcmp(NameStr(attr->attname), feature_names[f]) == 0) {
+				attnums[f] = i + 1;
+				break;
+			}
+		}
+		if (attnums[f] < 0) {
+			elog(DEBUG1, "TRAIN ON column \"%s\" not in the input; using positional features",
+				 feature_names[f]);
+			all_found = false;
+		}
+	}
+	if (!all_found) {
+		for (int f = 0; f < n_features; f++) attnums[f] = f + 1;
+	}
+	return attnums;
+}
+
 static int
 _label_col_id(TupleDesc tupdesc, const char *label_col) {
 	// or directly inspect attributes:
@@ -1294,6 +1356,8 @@ pipeline_init(
     if (PIPELINE_SESSION.label_col_id < 0) {
         elog(ERROR, "label column %s not found", target);
     }
+    PIPELINE_SESSION.feature_attnums =
+        _feature_attnums(tupdesc, PIPELINE_SESSION.feature_names, n_features);
 	PIPELINE_SESSION.primary_key_ids = get_primary_key_ids(table_name);
 
     // look up for existing model
@@ -1361,7 +1425,7 @@ pipeline_init(
          * across all of them (see pipeline_state_change).  Other models
          * train on a single engine and persist to the shared model repo.
          */
-        if (_is_tabpfn(PIPELINE_SESSION.model_name)) {
+        if (_is_typed_inprocess_model(PIPELINE_SESSION.model_name)) {
             int engine_count = 0;
             EngineEndpoint *engines = load_ai_engines(&engine_count);
             int eng_base = 0;
@@ -1425,11 +1489,14 @@ pipeline_init(
             PIPELINE_SESSION.n_features,
             n_class
         );
-        if (_is_tabpfn(PIPELINE_SESSION.model_name)) {
-            char *ct = _build_col_types(PIPELINE_SESSION.tupdesc, PIPELINE_SESSION.n_features);
+        if (_is_typed_inprocess_model(PIPELINE_SESSION.model_name)) {
+            char *ct = _build_col_types(PIPELINE_SESSION.tupdesc,
+                                        PIPELINE_SESSION.feature_attnums,
+                                        PIPELINE_SESSION.n_features);
             tt->colTypes = strdup(ct);
             pfree(ct);
         }
+        tt->search_budget = NrSearchBudget;
         if (PIPELINE_SESSION.train_wss) {
             for (int i = 0; i < PIPELINE_SESSION.eng_count; i++) {
                 nws_send_task(PIPELINE_SESSION.train_wss[i], T_TRAIN,
@@ -1628,6 +1695,7 @@ pipeline_close() {
         for (int i = 0; i < PIPELINE_SESSION.n_features; i++) pfree(PIPELINE_SESSION.feature_names[i]);
         pfree(PIPELINE_SESSION.feature_names);
     }
+    if (PIPELINE_SESSION.feature_attnums) pfree(PIPELINE_SESSION.feature_attnums);
     if (PIPELINE_SESSION.target) pfree(PIPELINE_SESSION.target);
     if (PIPELINE_SESSION.model_name) pfree(PIPELINE_SESSION.model_name);
     if (PIPELINE_SESSION.table_name) pfree(PIPELINE_SESSION.table_name);

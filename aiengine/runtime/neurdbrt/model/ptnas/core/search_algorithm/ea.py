@@ -6,9 +6,10 @@ neural network architectures using genetic operations and proxy evaluation.
 """
 
 import random
-from typing import Dict, List, Tuple, Type
+import time
+from typing import List, Tuple, Type
 
-from neurdbrt.model.trails.search_space.space_base import BaseSearchSpace
+from ..search_space import BaseSearchSpace
 
 
 def evolutionary_algorithm(
@@ -19,18 +20,22 @@ def evolutionary_algorithm(
     elite_size: int = 10,
     mutation_rate: float = 0.3,
     allowed_architectures: List[List[int]] = None,
+    deadline: float = None,
 ) -> List[Tuple[List[int], float]]:
     """
     Run evolutionary algorithm to find best architectures
 
     Args:
-        model_class: Model class that inherits from BaseSearchSpace (e.g., TrailsMLP or TrailsResNet)
+        model_class: Model class that inherits from BaseSearchSpace (e.g., PTNASMLP or PTNASResNet)
         evaluate_func: Callable function to evaluate architecture (arch: List[int]) -> float
         population_size: Size of population
         generations: Number of generations
         elite_size: Number of elite individuals to keep
         mutation_rate: Probability of mutation
         allowed_architectures: Optional list of allowed architectures to constrain search
+        deadline: Optional wall-clock time (time.time()); no new generation starts after it
+            (NeurDB). If evaluate_func has an ``evaluate_many`` attribute, each generation is
+            scored with one call to it, e.g. on parallel workers (NeurDB).
 
     Returns:
         List of (architecture, score) tuples sorted by score
@@ -45,8 +50,8 @@ def evolutionary_algorithm(
     assert generations > 0, "EA requires at least 1 generation"
 
     # Get search space choices from the model class
-    blocks_choices = model_class.blocks_choices_large
-    channel_choices = model_class.channel_choices_large
+    blocks_choices = model_class.space_blocks
+    channel_choices = model_class.space_channels
 
     # Initialize population
     population = []
@@ -69,14 +74,24 @@ def evolutionary_algorithm(
     for generation in range(generations):
         print(f"   Generation {generation + 1}/{generations}...")
 
-        # Evaluate population
-        current_scores = []
-        for i, arch in enumerate(population):
-            if (i + 1) % 10 == 0:
-                print(f"     Evaluating {i + 1}/{len(population)}...")
+        if deadline is not None and generation > 0 and time.time() >= deadline:
+            print(
+                f"   Time budget of the filtering phase spent after {generation} generations"
+            )
+            break
 
-            score = evaluate_func(arch)
-            current_scores.append((arch, score))
+        # Evaluate population
+        evaluate_many = getattr(evaluate_func, "evaluate_many", None)
+        if evaluate_many is not None:
+            current_scores = list(zip(population, evaluate_many(population)))
+        else:
+            current_scores = []
+            for i, arch in enumerate(population):
+                if (i + 1) % 10 == 0:
+                    print(f"     Evaluating {i + 1}/{len(population)}...")
+
+                score = evaluate_func(arch)
+                current_scores.append((arch, score))
 
         # Add current generation to best_individuals
         best_individuals.extend(current_scores)

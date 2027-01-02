@@ -1,19 +1,67 @@
 import os
+import pickle
 from dataclasses import dataclass
-from typing import Dict, Optional
+from enum import Enum
+from typing import Dict, Optional, Union
 
 import pandas as pd
 import torch_frame
-from neurdbrt.model.trails.utils.util import load_col_types, save_col_types
-from relbench.base import TaskType
 from torch_frame import stype
+from torch_frame.config import (
+    ImageEmbedderConfig,
+    TextEmbedderConfig,
+    TextTokenizerConfig,
+)
 
-from .types import ImageEmbedderCFG, TextEmbedderCFG, TextTokenizerCFG
+TextEmbedderCFG = Optional[TextEmbedderConfig]
+TextTokenizerCFG = Union[dict[str, TextTokenizerConfig], TextTokenizerConfig, None]
+ImageEmbedderCFG = Union[dict[str, ImageEmbedderConfig], ImageEmbedderConfig, None]
+
+
+class TaskType(Enum):
+    """Local stand-in for ``relbench.base.TaskType`` (same member names), so
+    the runtime does not depend on relbench."""
+
+    REGRESSION = "regression"
+    BINARY_CLASSIFICATION = "binary_classification"
+    MULTICLASS_CLASSIFICATION = "multiclass_classification"
+    MULTILABEL_CLASSIFICATION = "multilabel_classification"
+    LINK_PREDICTION = "link_prediction"
+
+
+DEFAULT_COL_DICT_NAME = "col_types.pkl"
+ColTypeDictHint = Union[Dict[str, Dict[str, stype]], Dict[str, stype]]
+
+
+def load_col_types(
+    cache_path: str, file_name: str = DEFAULT_COL_DICT_NAME
+) -> ColTypeDictHint:
+    """
+    Load the column types from the cache.
+    :param cache_path: The path to the cache file.
+    :return: A dictionary of column types.
+    """
+    path = os.path.join(cache_path, file_name)
+    col_type = pickle.load(open(path, "rb"))
+    return col_type
+
+
+def save_col_types(
+    cache_path: str,
+    col_type_dict: ColTypeDictHint,
+    file_name: str = DEFAULT_COL_DICT_NAME,
+) -> None:
+    """
+    Save the column types to the cache.
+    :param cache_path: The path to the cache file.
+    :param col_type: A dictionary of column types.
+    """
+    path = os.path.join(cache_path, file_name)
+    pickle.dump(col_type_dict, open(path, "wb"))
 
 
 @dataclass
 class TableData(object):
-
     train_df: pd.DataFrame
     val_df: pd.DataFrame
     test_df: pd.DataFrame
@@ -46,6 +94,8 @@ class TableData(object):
             col_to_time_format=col_to_time_format,
         ).materialize()
 
+        # kept so rows to predict can be converted with the train stats
+        self._train_dataset = train_dataset
         self._train_tf = train_dataset.tensor_frame
         self._col_stats = train_dataset.col_stats
         self._val_tf = train_dataset.convert_to_tensor_frame(self.val_df)

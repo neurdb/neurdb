@@ -4,7 +4,6 @@ from typing import Any
 
 import torch
 import torch_frame
-from neurdbrt.model.trails.search_space.space_base import BaseSearchSpace
 from torch import Tensor
 from torch.nn import (
     BatchNorm1d,
@@ -24,10 +23,12 @@ from torch_frame.nn.encoder.stype_encoder import (
 )
 from torch_frame.nn.encoder.stypewise_encoder import StypeWiseFeatureEncoder
 
+from .base import BaseSearchSpace
 
-class TrailsMLP(Module, BaseSearchSpace):
+
+class PTNASMLP(Module, BaseSearchSpace):
     r"""Modified From  torch_frame.nn.models.mlp
-    hidden_dims (list[int] | None): trails provided:Per-layer hidden sizes for the MLP.
+    hidden_dims (list[int] | None): pTnas provided:Per-layer hidden sizes for the MLP.
         If provided, it must have length == num_layers - 1.
         If None, uses uniform `channels` per hidden layer (original behavior).
     """
@@ -37,6 +38,10 @@ class TrailsMLP(Module, BaseSearchSpace):
 
     blocks_choices_large = [2, 3, 4]
     channel_choices_large = [32, 64, 128, 256]
+
+    # NeurDB: the space that the EA samples, mutates and crosses over in
+    space_blocks = blocks_choices_large
+    space_channels = channel_choices_large
 
     def __init__(
         self,
@@ -65,7 +70,7 @@ class TrailsMLP(Module, BaseSearchSpace):
             stype_encoder_dict=stype_encoder_dict,
         )
 
-        # ===== trails: customer hidden size =====
+        # ===== z_zero: customer hidden size =====
         if hidden_dims is not None:
             if len(hidden_dims) != max(num_layers - 1, 0):
                 raise ValueError(
@@ -89,7 +94,7 @@ class TrailsMLP(Module, BaseSearchSpace):
             in_dim = out_dim
 
         self.mlp.append(Linear(in_dim, out_channels))
-        # ===== trails done =====
+        # ===== pTnas done =====
 
         self.reset_parameters()
 
@@ -116,7 +121,7 @@ class TrailsMLP(Module, BaseSearchSpace):
         return out
 
     def forward_wo_embedding(self, x: torch.Tensor) -> torch.Tensor:
-        """trails
+        """pTnas
         x: [B, channels]，this is after encoder+mean-pool
         return: [B, out_channels]
         """
@@ -133,15 +138,37 @@ class TrailsMLP(Module, BaseSearchSpace):
         return n
 
     @staticmethod
+    def estimate_capacity_static(
+        hidden_dims: list[int], in_channels: int = 1, out_channels: int = 1
+    ) -> int:
+        """Estimate MLP head capacity without constructing the full model.
+
+        Args:
+            hidden_dims: per-layer hidden sizes (length = num_layers - 1)
+            in_channels: input dimension (from encoder mean-pool)
+            out_channels: output dimension
+        """
+        n = 0
+        prev = in_channels
+        for dim in hidden_dims:
+            n += prev * dim + dim  # Linear weight + bias
+            prev = dim
+        n += prev * out_channels + out_channels  # final Linear
+        return n
+
+    @staticmethod
     def mutate_architecture(
         architecture: list[int], mutation_rate: float = 0.3
     ) -> list[int]:
         """
-        Mutate an architecture by randomly changing some channels
+        Mutate an architecture via one of:
+        1. change_width
+        2. insert_layer
+        3. delete_layer
 
         Args:
             architecture: Original architecture (list of channel sizes)
-            mutation_rate: Probability of mutating each channel
+            mutation_rate: Probability of applying a mutation
 
         Returns:
             Mutated architecture
@@ -149,11 +176,30 @@ class TrailsMLP(Module, BaseSearchSpace):
         import random
 
         mutated = architecture.copy()
+        if not mutated or random.random() >= mutation_rate:
+            return mutated
 
-        for i in range(len(mutated)):
-            if random.random() < mutation_rate:
-                # Mutate this channel
-                mutated[i] = random.choice(TrailsMLP.channel_choices_large)
+        min_depth = min(PTNASMLP.space_blocks)
+        max_depth = max(PTNASMLP.space_blocks)
+
+        operations = ["change_width"]
+        if len(mutated) < max_depth:
+            operations.append("insert_layer")
+        if len(mutated) > min_depth:
+            operations.append("delete_layer")
+
+        operation = random.choice(operations)
+
+        if operation == "change_width":
+            idx = random.randrange(len(mutated))
+            choices = [c for c in PTNASMLP.space_channels if c != mutated[idx]]
+            mutated[idx] = random.choice(choices or PTNASMLP.space_channels)
+        elif operation == "insert_layer":
+            insert_idx = random.randint(0, len(mutated))
+            mutated.insert(insert_idx, random.choice(PTNASMLP.space_channels))
+        else:  # delete_layer
+            delete_idx = random.randrange(len(mutated))
+            del mutated[delete_idx]
 
         return mutated
 
@@ -171,13 +217,29 @@ class TrailsMLP(Module, BaseSearchSpace):
         Returns:
             Two child architectures
         """
-        if len(parent1) != len(parent2):
-            # If different lengths, return parents unchanged
-            return parent1.copy(), parent2.copy()
-
-        # Single-point crossover
         import random
 
+        def build_mixed_child(target_len: int) -> list[int]:
+            child = []
+            for i in range(target_len):
+                candidates = []
+                if i < len(parent1):
+                    candidates.append(parent1[i])
+                if i < len(parent2):
+                    candidates.append(parent2[i])
+                child.append(random.choice(candidates))
+            return child
+
+        if len(parent1) != len(parent2):
+            target_lengths = [len(parent1), len(parent2)]
+            random.shuffle(target_lengths)
+            return build_mixed_child(target_lengths[0]), build_mixed_child(
+                target_lengths[1]
+            )
+
+        # Single-point crossover
+        if len(parent1) <= 1:
+            return parent1.copy(), parent2.copy()
         crossover_point = random.randint(1, len(parent1) - 1)
 
         child1 = parent1[:crossover_point] + parent2[crossover_point:]

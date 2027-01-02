@@ -17,7 +17,7 @@ class IntegratedHook:
         self.originals: List[torch.Tensor] = []
         self.perturbations: List[torch.Tensor] = []
         self.Vs: List[torch.Tensor] = []
-        self.activation_map = {}
+        self.clean_activation_map = {}
         self.is_perturbed = False
 
     def forward_hook(self, module: nn.Module, inputs, output: torch.Tensor):
@@ -26,11 +26,11 @@ class IntegratedHook:
                 self.perturbations.append(output)
             else:
                 self.originals.append(output)
-        self.activation_map[id(module)] = output
+                self.clean_activation_map[id(module)] = output
         output.register_hook(partial(self.backward_hook, module=module))
 
     def backward_hook(self, grad: torch.Tensor, module: nn.Module):
-        act = self.activation_map[id(module)]
+        act = self.clean_activation_map[id(module)]
         V = act * grad.abs()
         self.Vs.append(V)
 
@@ -45,7 +45,7 @@ class IntegratedHook:
         self.originals.clear()
         self.perturbations.clear()
         self.Vs.clear()
-        self.activation_map.clear()
+        self.clean_activation_map.clear()
 
 
 @torch.no_grad()
@@ -102,55 +102,60 @@ def _weighted_score_width_only(
 @torch.no_grad()
 def _assert_has_attr(obj, name: str):
     if not hasattr(obj, name):
-        raise ValueError(f"need {name}，but the object {obj} do not have it。")
+        raise ValueError(f"need {name}, but the object {obj} does not have it.")
 
 
-def express_flow_score(
+def ptproxy_score(
     arch: nn.Module,
     batch_data: torch.Tensor,
     device: str = "cpu",
     *,
-    use_wo_embedding: bool = False,  # True:  arch.forward_wo_embedding；False:  arch.forward
+    use_wo_embedding: bool = False,  # True: arch.forward_wo_embedding; False: arch.forward
     linearize_target: Optional[
         nn.Module
-    ] = None,  # 指定只线性化哪个子模块；None 表示线性化整个 arch
+    ] = None,  # Specify which submodule to linearize; None means linearize the entire arch
     epsilon: float = 1e-5,
-    weight_mode: str = "traj_width",  # "traj_width" | "traj" | "width"
+    weight_mode: str = "traj_width",
     use_fp64: bool = False,
+    respect_input: bool = False,
 ) -> Tuple[float, float]:
     """
-    计算 ExpressFlow 分数（零成本代理）。
-    与旧版不同点：
-      1) 不再根据 space_name 猜测，完全由 use_wo_embedding / linearize_target 显式控制；
-      2) 其他流程、权重模式保持一致。
-    返回: (score, elapsed_seconds)
+    Compute pTProxy score (zero-cost proxy).
+    Differences from the old version:
+      1) No longer guesses based on space_name, fully controlled by use_wo_embedding / linearize_target explicitly;
+      2) Other processes and weight modes remain consistent.
+    Returns: (score, elapsed_seconds)
     """
     assert isinstance(arch, nn.Module)
     arch = arch.to(device)
 
-    x = torch.ones_like(batch_data).to(device)
+    x = (
+        batch_data.to(device)
+        if respect_input
+        else torch.ones_like(batch_data).to(device)
+    )
     # eps_base = x.detach().abs().median().item()
     # epsilon = 1e-3 if eps_base == 0 else 1e-2 * eps_base
 
     dtype = torch.float64 if use_fp64 else torch.float32
 
-    # 选择前向函数（显式开关）
+    # Select forward function (explicit switch)
     if use_wo_embedding:
         _assert_has_attr(arch, "forward_wo_embedding")
         fwd = arch.forward_wo_embedding
     else:
         fwd = arch.forward
 
-    # 选择线性化对象（显式指定子模块；默认线性化整个模型）
+    # Select linearization target (explicitly specify submodule; default is to linearize the entire model)
     target = linearize_target if linearize_target is not None else arch
 
     arch.eval()  # disable Dropout; BN uses running stats
     arch.zero_grad(set_to_none=True)
 
-    # 1) 线性化：参数取绝对值，并保存符号，避免正负抵消（SynFlow 思想）
+    # 1) Linearize: take absolute value of parameters and save signs to avoid positive/negative cancellation
     signs = _linearize(target)
 
-    # 2) 注册 ReLU 钩子：记录原/扰动前向激活 & 反向的 |grad|，形成 V = act * |grad|
+    # 2) Register ReLU hooks: record original/perturbed forward activations & backward |grad|, forming V = act * |grad|
     hook_obj = IntegratedHook()
     handles: List[torch.utils.hooks.RemovableHandle] = []
     try:
@@ -158,7 +163,7 @@ def express_flow_score(
             if isinstance(m, nn.ReLU):
                 handles.append(m.register_forward_hook(hook_obj.forward_hook))
 
-        # 3) 两次前向：原始 x 与扰动 x+δ（δ ~ N(0, I)*epsilon）
+        # 3) Two forward passes: original x and perturbed x+δ (δ ~ N(0, I)*epsilon)
         x = x.to(dtype)
         delta_x = torch.randn_like(x) * epsilon
 
@@ -167,18 +172,18 @@ def express_flow_score(
         t0 = time.time()
 
         hook_obj.is_perturbed = False
-        out = fwd(x)  # 原始输入，收集 a(x)
+        out = fwd(x)  # Original input, collect a(x)
 
         hook_obj.is_perturbed = True
-        _ = fwd(x + delta_x)  # 扰动输入，收集 a(x+δ)
+        _ = fwd(x + delta_x)  # Perturbed input, collect a(x+δ)
 
-        # 4) 轨迹长度 tau： ||a(x+δ) - a(x)|| / epsilon
+        # 4) Trajectory length tau: ||a(x+δ) - a(x)|| / epsilon
         traj = hook_obj.trajectory_lengths(epsilon)
 
-        # 5) 反传一次到 ReLU 输出，钩子里收集 V = act * |grad|
+        # 5) Backward pass once to ReLU outputs, hooks collect V = act * |grad|
         torch.sum(out).backward()
 
-        # 6) 聚合权重：三种模式（默认 traj_width）
+        # 6) Aggregate weights: three modes (default traj_width)
         if weight_mode == "traj":
             total = _weighted_score_traj_only(traj, hook_obj.Vs)
         elif weight_mode == "width":
@@ -190,10 +195,7 @@ def express_flow_score(
             torch.cuda.synchronize()
         t1 = time.time()
 
-        # 7) 还原参数符号
-        _nonlinearize(target, signs)
-
-        # 8) 数值清理与返回
+        # 7) Numerical cleanup and return
         score = float(total.detach().item())
         if not math.isfinite(score):
             score = 1e8 if score > 0 else -1e8
@@ -201,26 +203,7 @@ def express_flow_score(
         return score, (t1 - t0)
 
     finally:
-        # 无论成功与否，移除钩子、清空缓存，并尽量恢复权重符号
         for h in handles:
             h.remove()
         hook_obj.clear()
-        # best effort restore even if an exception occurred
-        try:
-            _nonlinearize(target, signs)
-        except Exception:
-            pass
-
-
-# ----------------------------- usage ---------------------------------
-# score, elapsed = express_flow_score(
-#     arch=my_model,
-#     batch_data=batch_x,
-#     batch_labels=batch_y,     # not used here
-#     device="cuda:0",
-#     space_name=Config.MLPSP,  # or None
-#     epsilon=1e-5,
-#     weight_mode="traj_width", # "traj" or "width" also available
-#     use_fp64=False
-# )
-# print(score, elapsed)
+        _nonlinearize(target, signs)

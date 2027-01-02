@@ -6,6 +6,7 @@ import numpy as np
 from neurdbrt.config import DEVICE
 from neurdbrt.dataloader import StreamingDataSet
 from neurdbrt.model import build_model
+from neurdbrt.model.typed import is_typed_inprocess
 from neurdbrt.repo import ModelRepository
 
 Error = Optional[str]
@@ -18,14 +19,15 @@ class Setup:
         libsvm_data: StreamingDataSet,
         args: argparse.Namespace,
         db: ModelRepository,
-        tabpfn_cfg: Optional[dict] = None,
+        typed_cfg: Optional[dict] = None,
     ) -> None:
         self._model_name = model_name
         self.libsvm_data = libsvm_data
         self._args = args
         self._db = db
-        # for the in-context "tabpfn" model: {task_type, stype_hints, id_cols}
-        self._tabpfn_cfg = tabpfn_cfg or {}
+        # for typed in-process models (tabpfn, ptnas):
+        # {task_type, stype_hints, id_cols[, search_budget]}
+        self._typed_cfg = typed_cfg or {}
 
     async def train(
         self,
@@ -44,8 +46,8 @@ class Setup:
             self._args.nfeat = nfeat
 
             builder = build_model(self._model_name, self._args)
-            if self._model_name == "tabpfn":
-                builder.configure(**self._tabpfn_cfg)
+            if is_typed_inprocess(self._model_name):
+                builder.configure(**self._typed_cfg)
             await builder.train(
                 self.libsvm_data,
                 self.libsvm_data,
@@ -58,9 +60,9 @@ class Setup:
                 target_name,
             )
 
-            if self._model_name == "tabpfn":
-                # in-context model: cache the fitted context in-process keyed by
-                # a synthetic model_id (no gradient model to persist to the DB).
+            if is_typed_inprocess(self._model_name):
+                # typed in-process model: keep the fitted state in-process keyed
+                # by a synthetic model_id (nothing is persisted to the DB).
                 from neurdbrt.model.tabpfn import session_store
 
                 model_id = session_store.new_model_id()
@@ -139,13 +141,13 @@ class Setup:
             self.libsvm_data.setup_for_inference_task(inf_batch_num)
 
             builder = build_model(self._model_name, self._args)
-            if self._model_name == "tabpfn":
+            if is_typed_inprocess(self._model_name):
                 from neurdbrt.model.tabpfn import session_store
 
                 cached = session_store.get(model_id)
                 if cached is None:
                     return [], (
-                        f"tabpfn context for model_id={model_id} not found "
+                        f"{self._model_name} state for model_id={model_id} not found "
                         f"(train phase did not run on this engine process)"
                     )
                 builder.model = cached

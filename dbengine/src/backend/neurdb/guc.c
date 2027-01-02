@@ -14,6 +14,12 @@ int NrTaskMaxFeatures;
 int NrTaskNumBatches;
 
 /*
+ * Model-search time budget, in seconds, forwarded to search-based PREDICT
+ * models (e.g. ptnas) as their T_max.  0 = the model's own default.
+ */
+double NrSearchBudget;
+
+/*
  * Planner cost parameters for the PREDICT (NeurDBPredict) operator, in the
  * same arbitrary units as seq_page_cost (1.0) / cpu_tuple_cost (0.01).
  * Consumed by cost_neurdbpredict() in optimizer/path/costsize.c.

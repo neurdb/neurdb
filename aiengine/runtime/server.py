@@ -21,6 +21,7 @@ from neurdbrt.cache import Bufferkey, ContextStates, DataCache, LibSvmDataDispat
 from neurdbrt.config import parse_config_arguments
 from neurdbrt.hook import exec_hooks_on_start, register_hooks
 from neurdbrt.log import configure_logging, logger
+from neurdbrt.model.typed import is_typed_inprocess
 from neurdbrt.repo import ModelRepository
 from quart import Quart, current_app, g, websocket
 
@@ -163,28 +164,32 @@ async def on_ack_result(data: dict):
     logger.debug(f"Ack result received")
 
 
-def _tabpfn_cfg_from_task(data: dict) -> dict:
-    """Build the tabpfn builder config (task type + per-column stype hints) from
-    the task spec. ``colTypes`` is a comma-separated list of Postgres type names
+def _typed_cfg_from_task(data: dict) -> dict:
+    """Build the config of a typed in-process model (tabpfn / ptnas) from the
+    task spec: task type + per-column stype hints, and for ptnas the search
+    budget. ``colTypes`` is a comma-separated list of Postgres type names
     aligned with ``features`` (derived from the tupdesc on the DB side)."""
     from neurdbrt.model.tabpfn import infer_task_type, pg_types_to_hints
 
     feature_names = data["features"].split(",")
     col_types = (data.get("colTypes") or "").split(",")
-    return {
+    cfg = {
         "task_type": infer_task_type(data.get("nclass", -1)),
         "stype_hints": pg_types_to_hints(feature_names, col_types),
     }
+    if data["architecture"] == "ptnas":
+        cfg["search_budget"] = float(data["spec"].get("searchBudget") or 0)
+    return cfg
 
 
 async def on_train(data: dict):
     req = TaskRequest(data, is_inference=False)
     architecture = data["architecture"]
-    is_token_format = architecture in ("auto_pipeline", "tabpfn")
+    typed = is_typed_inprocess(architecture)
     await init_database(
         req,
-        in_libsvm_format=not is_token_format,
-        field_sep="\t" if architecture == "tabpfn" else None,
+        in_libsvm_format=not (typed or architecture == "auto_pipeline"),
+        field_sep="\t" if typed else None,
     )
 
     await websocket.send(AckTaskResponse(req.session_id).to_json())
@@ -207,9 +212,7 @@ async def on_train(data: dict):
                 libsvm_data=g.data_loader,
                 args=current_app.config["config_args"],
                 db=current_app.config["db_connector"],
-                tabpfn_cfg=(
-                    _tabpfn_cfg_from_task(data) if architecture == "tabpfn" else None
-                ),
+                typed_cfg=_typed_cfg_from_task(data) if typed else None,
             ),
             table_name=data["table"],
             epoch=data["spec"]["epoch"],
@@ -263,11 +266,11 @@ async def train_task(
 
     print(f"train done. model_id: {model_id}")
 
-    # tabpfn is in-context: the fitted context lives in the in-process
-    # session_store keyed by model_id, not in the router. Skip router
-    # registration so each PREDICT re-fits the context (and so a stale router
-    # row can't point inference at a context that no longer exists in memory).
-    if NEURDB_CONNECTOR and setup._model_name != "tabpfn":
+    # typed in-process models (tabpfn, ptnas) keep their fitted state in the
+    # in-process session_store keyed by model_id, not in the router. Skip
+    # router registration so each PREDICT re-fits (and so a stale router row
+    # can't point inference at state that no longer exists in memory).
+    if NEURDB_CONNECTOR and not is_typed_inprocess(setup._model_name):
         NEURDB_CONNECTOR.register_model(
             model_id, table_name, feature_names, target_name
         )
@@ -278,11 +281,12 @@ async def train_task(
 async def on_inference(data: dict):
     req = TaskRequest(data, is_inference=True)
     architecture = data["architecture"]
+    typed = is_typed_inprocess(architecture)
 
     await init_database(
         req,
-        in_libsvm_format=architecture not in ("auto_pipeline", "tabpfn"),
-        field_sep="\t" if architecture == "tabpfn" else None,
+        in_libsvm_format=not (typed or architecture == "auto_pipeline"),
+        field_sep="\t" if typed else None,
     )
     await websocket.send(AckTaskResponse(req.session_id).to_json())
 
